@@ -23,6 +23,9 @@ def finite(x):
 def near(a, b):
     return finite(a) and finite(b) and math.isclose(a, b, rel_tol=1e-8, abs_tol=1e-10)
 
+def same_time(a,b):
+    return finite(a) and finite(b) and abs(a-b)<=1e-5
+
 def route(a, v):
     if not finite(a):
         return 1., 1.9
@@ -152,6 +155,17 @@ def audit(max_queries):
         if not ok and len(issues)<50:
             issues.append({"model":model,"check":name,"opportunity":key})
     check("SYSTEM","FOUR_ACCOUNTS",set(a["model"] for a in accounts)==set(MODELS))
+    expected_sources={
+        P/"frozen_feature_engine.py":"1a684b7c07cf3199a29493997a59d063353b0f5d1cfa2daf5333bba270396320",
+        P/"phase70-preentry.py":"db3b7c562cce63cd632ed6b8242d3074d74ca4efba24ee04ff6698b69bbc18cb",
+        P/"phase71-admission.py":"7a783f6c845f91a0888ac51e4379e1160dca96f325cdc42807bd22c8b77f2a15",
+        P/"phase72-paper-ledger.py":"c8637257dbb2330f9cf705091297f972863c15028786a5d18bdf6e6b8b2f1229",
+        P/"phase73-execution.py":"41065ea7e1990d85aa2f3a74fdb14687bea11a5fc959f94b5b8080e4c4226807",
+        Path("ops/six_portfolios.py"):"9688b04e602c793be16fbe655bd143fe002abf4c3127d681822ac78fddb87387",
+        Path("ops/matrix_research.py"):"5c2abfa9e21367fe43c48ac45a18256388a956f8834d87803d4030a06bd634e4",
+    }
+    for path,expected in expected_sources.items():
+        check("SYSTEM","SOURCE_HASH",path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest()==expected,str(path))
     windows=defaultdict(set)
     valid=[]
     events=[]
@@ -175,7 +189,7 @@ def audit(max_queries):
             try:
                 q=json.loads(z["payload"])
                 ok=(z["due"]==r["opened"] and z["reserved"]<z["due"] and z["confirmed"]<z["due"]
-                    and near(z["confirmed"],p.get("reservation_confirmed")) and q["observed"]<z["due"]
+                    and same_time(z["confirmed"],p.get("reservation_confirmed")) and q["observed"]<z["due"]
                     and q["parent"]["version"]=="parent-v2" and q["parent"]["decision"]=="PASS_PARENT"
                     and q["filter_decisions"][m]["decision"]=="PASS_FILTER" and q["signal"]["side"]=="short"
                     and q["geometry"]==p["geometry"])
@@ -214,7 +228,7 @@ def audit(max_queries):
             bal=balances[m]
             r["balance_at_entry"]=bal
             day=r["opened"]//86400*86400
-            day_pnl=sum(v for t,v in closed[m] if day<=t<=r["opened"])
+            day_pnl=sum(v for t,_,v in closed[m] if day<=t<=r["opened"])
             day_start=bal-day_pnl
             check(m,"RISK_BUDGET",near(p["risk_budget"],min(bal,500.)*.005),k)
             check(m,"MARGIN_AND_SYMBOL_LOCK",p["margin"]<=bal-sum(x["p"]["margin"] for x in open_positions[m].values())+1e-8 and all(x["symbol"]!=r["symbol"] for x in open_positions[m].values()),k)
@@ -223,11 +237,11 @@ def audit(max_queries):
             open_positions[m][k]=r
         else:
             balances[m]+=r["pnl"]
-            closed[m].append((r["closed"],r["pnl"]))
+            closed[m].append((r["closed"],k,r["pnl"]))
             # Recompute peak in the engine's closed-time order.
             running=next(a["initial"] for a in accounts if a["model"]==m)
             pk=running
-            for _,v in sorted(closed[m],key=lambda x:x[0]):
+            for _,_,v in sorted(closed[m]):
                 running+=v
                 pk=max(pk,running)
             peak[m]=pk
@@ -242,8 +256,8 @@ def audit(max_queries):
     for h,ss in sorted(windows.items()):
         names=sorted(ss)
         for i in range(0,len(names),16):
-            if attempted>=max_queries:
-                blocked="QUERY_BUDGET"
+            if attempted>=max_queries or time.time()-now>120:
+                blocked="QUERY_BUDGET_OR_TIME_LIMIT"
                 break
             attempted+=1
             try:
@@ -259,7 +273,7 @@ def audit(max_queries):
         if first and "balance_at_entry" in r:
             try:
                 ex=expected_geometry(first["o"],p["geometry"],r["balance_at_entry"])
-                check(m,"ENTRY_GEOMETRY_QTY",all(near(p.get(f),ex[f]) for f in ("entry","stop","target","qty","margin","risk_budget","risk_distance")) and all(near(p["geometry"].get(f),ex[f]) for f in ("stop_scale","reward_risk")) and near(p.get("entry_candle_receipt"),first["receipt"]),k)
+                check(m,"ENTRY_GEOMETRY_QTY",all(near(p.get(f),ex[f]) for f in ("entry","stop","target","qty","margin","risk_budget","risk_distance")) and all(near(p["geometry"].get(f),ex[f]) for f in ("stop_scale","reward_risk")) and same_time(p.get("entry_candle_receipt"),first["receipt"]),k)
             except (ValueError,TypeError,KeyError,ZeroDivisionError):
                 check(m,"ENTRY_GEOMETRY_QTY",False,k)
         else:
@@ -271,7 +285,7 @@ def audit(max_queries):
                 if all(seq):
                     move=seq[-1]["c"]/seq[0]["c"]-1
                     known=max(t,max(b["receipt"] for b in seq))
-                    check(m,"BTC_RESERVATION",move>=.005 and near(move,p["btc_move"]) and near(known,p["btc_known"]) and known<=p["btc_observed"] and p["btc_exit_due"]==math.ceil((p["btc_observed"]+5)/60)*60 and p["btc_exit_confirmed"]<p["btc_exit_due"],k)
+                    check(m,"BTC_RESERVATION",move>=.005 and near(move,p["btc_move"]) and same_time(known,p["btc_known"]) and known<=p["btc_observed"] and p["btc_exit_due"]==math.ceil((p["btc_observed"]+5)/60)*60 and p["btc_exit_confirmed"]<p["btc_exit_due"],k)
                 else:
                     counts[m]["BTC_RESERVATION_UNVERIFIED"]+=1
             except (KeyError,TypeError,ValueError,ZeroDivisionError):
