@@ -1,0 +1,15 @@
+{
+  "engine_sha256": "1a684b7c07cf3199a29493997a59d063353b0f5d1cfa2daf5333bba270396320",
+  "features_checked": 16,
+  "counts": {
+    "VALUE_MATCH": 4736,
+    "MISSING_MATCH": 512
+  },
+  "models_verified": 3,
+  "research_only": true,
+  "live_data_connected": false,
+  "independent_holdout": false,
+  "raw_trade_dedup_verified": false,
+  "database_commit_time_verified": false,
+  "live_release_approved": false
+}
