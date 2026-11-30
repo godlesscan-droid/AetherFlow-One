@@ -43,3 +43,8 @@ Oracle çalışan son sürümünü GitHub'a güvenli aktarma ve eski kaynakları
 
 - 30 Kasım 2026: `backup/pre-oracle-sync-20261130` ve `import/oracle-runtime-20261130` dalları 334b0de commit'inden oluşturuldu. Ana dalın eski koduna dokunulmadı.
 - Sıradaki zorunlu adım: Oracle'dan kaynak dosyalarının salt okunur, ayrı bir paket olarak alınması; içerik ve bağımlılık incelemesi yapılmadan GitHub'a kod yüklenmeyecek. Oracle'a doğrudan erişim yok; bir defalık kullanıcı aktarımı gerekli. Çalışan servisleri değiştirme.
+
+### Kaynak paketi ve arşiv ayrımı
+
+- 30 Kasım: Oracle'dan `aetherflow-oracle-source.tar.gz` alındı; 55 dosya, 156170 bayt, SHA256 `2f90c65c7f42eb1c5af14f4f3edadf9a7d022abbc877f2fd60655ba1d54fb49e`. Paket 49 Python dosyası içerir; AST ayrıştırması hatasız, dört kural hash'i ve frozen_feature_engine/phase73 hash'leri eşleşti. Bu kontrol tam çalışma testi değildir. Kaynakların GitHub'a tam aktarımı henüz doğrulanmadı.
+- Önceden arşivlenen `phase6-price-pilot.tar.gz` (geçmiş mumlar) ve `phase24-full-funding-history.tar.gz` (geçmiş funding) Oracle'daki `/opt/aetherflow-one/retired-research/20261130T162706Z/` dizininde korunacak. Güncel kaynak aktarımı için arşiv açma gerekmez. Phase54 dosyası geçmiş araştırma çalıştırılırsa mum arşivine ihtiyaç duyar; Phase71 yalnız num/known/acceleration/route fonksiyonlarını AST ile alır ve geçmiş araştırma girişini çalıştırmaz. Phase55 de Phase53'ten yalnız fonksiyonları alır. Tarihsel tekrar testi gerektiğinde yalnız gereken dosyayı oku/çıkar; canlı modele müdahale etme. Tam geçmiş doğrulama için ek veri ve diğer araştırma çıktıları gerekebilir.
