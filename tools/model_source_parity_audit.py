@@ -76,6 +76,12 @@ def chop_context(rows,cut):
 def audit():
     global BATCHES
     assert json.loads(Path("config/paper.json").read_text())["dry_run"] is True
+    expected={"data/short280-phase1.wtndovb7/frozen_feature_engine.py":"1a684b7c07cf3199a29493997a59d063353b0f5d1cfa2daf5333bba270396320","data/short280-phase1.wtndovb7/phase45-frozen-evaluator.py":"c07425fc1dba98566c0b20c81f7c7cf1cde0c3076418cc1d5c43ff2cef2f7895","data/short280-phase1.wtndovb7/phase53-recovered-technical.py":"aef3ffc1d6395d6faa546bb3084cf588f2d66defa7e34999d0feb4d04199c1c3","data/short280-phase1.wtndovb7/phase54-entry-feature-audit.py":"bcfe2f2e47b5b16810efeb93adc83a8f90162acf231988ea41fab6dbe6efb301","data/short280-phase1.wtndovb7/phase55-prospective-evidence.py":"52e15181e0d4404f885bfebe128b01731280f5fd18d6f7be8882f74cdd67db64","data/short280-phase1.wtndovb7/phase70-preentry.py":"db3b7c562cce63cd632ed6b8242d3074d74ca4efba24ee04ff6698b69bbc18cb","data/short280-phase1.wtndovb7/phase71-admission.py":"7a783f6c845f91a0888ac51e4379e1160dca96f325cdc42807bd22c8b77f2a15","data/short280-phase1.wtndovb7/short200-phase45-frozen-evaluator.json":"0a65876fb3d7e763ad3d43e1f9c6eb79f2d9261b5d33123f531df93418f7edc5","ops/rinng_scan.py":"9edb654a5cafa77f30e15fee4b707212944d5144f440353c229721a3b7ef64ae","ops/six_portfolios.py":"9688b04e602c793be16fbe655bd143fe002abf4c3127d681822ac78fddb87387"}
+    wrong=[p for p,h in expected.items() if not Path(p).is_file() or hashlib.sha256(Path(p).read_bytes()).hexdigest()!=h]
+    if wrong:
+        print(json.dumps({"version":"model-source-parity-v1","read_only":True,"source_hash_mismatch":wrong,"status":"BLOCKED_SOURCE_DRIFT"},indent=2))
+        return
+    COUNTS["SOURCE_HASH_PASS"]=len(expected)
     model=json.loads((P/"short200-phase45-frozen-evaluator.json").read_text())["models"]
     hashes={"ORIGINAL_STOP38":"13851e34e0af955f5810afb23e95be36bf93e1a1e70354866598b82b4361c664","PRICE_ONLY":"ddff53253e5b6f60cfed3d45f2e6d544f6778bb6434fa42d75f0b5ca812d5590","WITHOUT_UNVERIFIED_TECH":"e3036e720db9d56038ee090bd67612dad45c5b381c0cea2b05a2b645dc3aa6d7","STOP7_FULL":"d800a25a7d75169ff89b1ccbdcb1f2c0a5fe8f641c741eda9edb7805a4989262"}
     assert {m["name"]:digest(m["rule"]) for m in model}==hashes
