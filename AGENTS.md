@@ -1,0 +1,40 @@
+# AetherFlow-One — çalışma hafızası ve bağlayıcı proje kuralları
+
+Son güncelleme: 30 Kasım 2026. Yeni oturumlarda önce bu dosyayı oku. Tamamlanan işleri yeni hata kanıtı olmadan tekrar başlatma. Bu belge çalışma hafızasıdır; kodun veya canlı durumun doğrulanması yerine geçmez. Kullanıcının sonraki açık kararları önceliklidir.
+
+## 1. GitHub / Oracle görev ayrımı
+
+- Aktif özel depo: godlesscan-droid/AetherFlow-One; Oracle çalışma kökü: /opt/aetherflow-one.
+- Şu anda doğru ve güncel çalışan kaynak Oracle'dadır. GitHub main eski, eksik sürümdür. Oracle'dan GitHub'a kaynak aktarımı henüz tamamlanmadı. Eski main'i Oracle üzerine çekme veya otomatik dağıtma.
+- GitHub kod geliştirme, kaynak/sürüm kontrolü ve test raporları merkezi; Oracle çalışma, test, veri toplama, araştırma ve sanal işlem sunucusudur. GitHub Actions kotası kullanılmayacak.
+- Sürekli Tabby/SSH kod yapıştırma yöntemine dönme. Gerekli ilk aktarım/bağlantı kurulumu dışında GitHub üzerinden yönet. Oracle SSH erişimini veya otomatik senkronizasyonu doğrulanmadan var sayma.
+- Önce çalışan kaynakları güvenli şekilde dışa aktar; GitHub'daki eski sürümü koru; bağımlılıkları, dosya hash'lerini ve servis giriş noktalarını doğrula. Eski dosyaları yalnız gereksiz oldukları doğrulandıktan sonra kaldır. Test başarısızsa dağıtma. Çalışan servisleri gereksiz durdurma.
+- Ham piyasa verileri, arşivler, PostgreSQL/SQLite, açık pozisyonlar, bakiyeler, işlem geçmişi, şifreler/API anahtarları ve Python ortamları Oracle'da kalır. GitHub'a yalnız güvenli kaynak, model tanımları, testler, gizli bilgi içermeyen yapılandırma/servis tanımları ve özet raporlar aktarılır.
+- Önceki AetherFlow CI düzeni yeni AetherFlow-One için doğrulanmış değildir; yeniden kullanmadan önce kontrol et. Eski proje ile yeni projeyi karıştırma.
+
+## 2. Dört dondurulmuş SHORT referans modeli
+
+| Model | TP | STOP | Erken kârlı | Erken zararlı | Kapanan | Geçmiş net USDT | Filtreler |
+|---|---:|---:|---:|---:|---:|---:|---|
+| STOP7_FULL (168/7) |168|7|35|3|213|583.03373425|ABCDEFGHI|
+| WITHOUT_UNVERIFIED_TECH (168/14) |168|14|35|3|220|568.84440204|ACDFGHI|
+| PRICE_ONLY (168/28) |168|28|35|3|234|539.66091774|DGHI|
+| ORIGINAL_STOP38 (168/38) |168|38|35|4|245|516.97627832|yok|
+
+- Sabit geçmiş kohort: 328 aday. Bu sonuçlar bağımsız ileri test garantisi değildir.
+- Şimdiki tek hedef dört modeli hatasız test etmek; yeni model/filtre/optimizasyon, eşik ve risk değişikliği yok. %5 portföy riski araştırması askıda.
+- Orijinal tam hassasiyetli eşikler, AND/OR filtre mantığı, eksik veri kuralları, ana giriş koşulları, adaptif HYBRID TP/STOP, BTC erken çıkış ve tekrar işlem kuralları korunur. Sayısal eşikleri hafızadan yeniden kurma; dondurulmuş kaynakları doğrula.
+- Her model ayrı 500 USDT başlangıç, 10x kaldıraç, %0.50 işlem başına risk, %3 günlük zarar sınırı, %10 drawdown sınırı. Mevcut komisyon %0.05/işlem tarafı, slippage %0.02. Funding güncel sanal net PnL'ye dahil değil; bilinen sınırlama. Gerçek emir kapalı.
+- Kanıtlanmış hataları raporla, kullanıcı onayı olmadan çalışan sisteme düzeltme uygulama. Geçmiş veriler yalnız somut hata çözümüne gerekliyse kullanılır; arşivleri gereksiz açma. Açık pozisyonları ve bakiyeleri sıfırlama.
+
+## 3. Son doğrulanmış durum (30 Kasım, anlık rapor; canlı durum değildir)
+
+- Oracle araştırma dizini: data/short280-phase1.wtndovb7/; frozen_feature_engine.py, phase45-frozen-evaluator.py, phase70-preentry.py, phase71-admission.py, phase72-paper-ledger.py, phase73-execution.py; ops/six_portfolios.py. Sanal SQLite: prospective-evidence/paper-forward.sqlite.
+- Dört filtre hash'i eşleşti, 150 aday x 4 model = 600/600 karar uyumu, 0 uyuşmazlık. Bu test matematiksel özellik doğruluğunun bağımsız ispatı değildir. Önceki CVD ve teknik özellik düzeltmelerini gereksiz tekrarlama; yeni veri eksikliğini tek başına hata sayma.
+- Matrix OOM düzeltmesi: MemoryMax 2G. Çift kapanış/bakiye kredisi hatası giderildi; izole testler 25/25. Kalıcı preentry servis/timer kuruldu. phase73-execution.py düzeltilmiş SHA256: 41065ea7e1990d85aa2f3a74fdb14687bea11a5fc959f94b5b8080e4c4226807.
+- Son 23:32 TSİ sanal rapor: 157 açık pozisyon, aynı LSK SHORT fırsatı 4 hesapta SL; her hesap 498.1065196059551 USDT, PnL -1.8934803940448872 USDT, bakiye farkı sıfır. Bu, ilk kapanış sonrası hesap mutabakatıdır; mum bazında ilk dokunuş ve tüm işlem kuralları henüz doğrulanmış değildir.
+- Kalan doğrulamalar: gerçek mumla giriş/STOP/TP ve miktar/geometri uyumu (ilk LSK STOP), BTC erken çıkış, geçmiş ile güncel aynı mum TP/STOP belirsizliği ve erken çıkış zaman farkı, net PnL mutabakatı. Yeni testlerin kapsamı yalnız kalan veya somut yeni hata gösteren konular. Funding sınırlamasını raporla; izinsiz kural değişikliği yok.
+
+## 4. Bir sonraki işlem
+
+Oracle çalışan son sürümünü GitHub'a güvenli aktarma ve eski kaynakları doğruladıktan sonra ayırma. Oracle erişimi/doğrudan çalıştırma yetkisi ve güncel otomasyon henüz doğrulanmadı. Bu dosyanın eklenmesi kaynak aktarımı, servis değişikliği veya canlı dağıtım anlamına gelmez. İlerlemeyi bu dosyada güncelle; önceki tamamlanmış işleri tekrar başlatma.
