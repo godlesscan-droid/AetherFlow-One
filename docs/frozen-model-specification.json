@@ -1,0 +1,450 @@
+{
+  "created_utc": "2026-11-30T15:58:16.340761+00:00",
+  "models": [
+    {
+      "name": "ORIGINAL_STOP38",
+      "filters": "",
+      "rule": [
+        "OR"
+      ],
+      "rule_sha256": "13851e34e0af955f5810afb23e95be36bf93e1a1e70354866598b82b4361c664",
+      "required_features": [],
+      "full": {
+        "FILTERS": "OFF",
+        "FILTER_COUNT": 0,
+        "TP": 168,
+        "STOP": 38,
+        "EARLY_PROFIT": 35,
+        "EARLY_LOSS": 4,
+        "EARLY_FLAT": 0,
+        "TP_STOP_CLOSED": 206,
+        "ALL_CLOSED": 245,
+        "OTHER": 83,
+        "FILTER_REJECTED": 0,
+        "NET": 516.97627832,
+        "GROSS_LOSS": 81.00795037,
+        "PF": 7.381797,
+        "WIN_RATE": 81.5534,
+        "ALL_PROFIT_RATE": 82.8571,
+        "LOSING_TRADES": 42,
+        "TP_LOST": 0,
+        "EARLY_PROFIT_LOST": 0,
+        "NEW_STOPS": 0
+      },
+      "research_only": true,
+      "independent_holdout": false,
+      "live_release_approved": false
+    },
+    {
+      "name": "PRICE_ONLY",
+      "filters": "DGHI",
+      "rule": [
+        "OR",
+        [
+          "AND",
+          [
+            "PRICE_5_RETURN_CHANGE",
+            "GE",
+            0.0020748617562639238
+          ],
+          [
+            "PRICE_60_EFFICIENCY",
+            "LE",
+            -0.2993890020366615
+          ]
+        ],
+        [
+          "AND",
+          [
+            "BTC_RETURN_5",
+            "LE",
+            1.6865368819285464e-06
+          ],
+          [
+            "PRICE_60_RANGE_EXPANSION",
+            "GE",
+            1.429799426934093
+          ]
+        ],
+        [
+          "AND",
+          [
+            "PRICE_30_VOLUME_RATIO",
+            "GE",
+            1.8833522288765345
+          ],
+          [
+            "PRICE_5_LOWER_WICK",
+            "LE",
+            0.04761904761904384
+          ]
+        ],
+        [
+          "AND",
+          [
+            "PRICE_15_CLOSE_LOCATION",
+            "LE",
+            0.047619047619051814
+          ],
+          [
+            "PRICE_30_LOWER_WICK",
+            "GE",
+            0.2931034482758888
+          ]
+        ]
+      ],
+      "rule_sha256": "ddff53253e5b6f60cfed3d45f2e6d544f6778bb6434fa42d75f0b5ca812d5590",
+      "required_features": [
+        "BTC_RETURN_5",
+        "PRICE_15_CLOSE_LOCATION",
+        "PRICE_30_LOWER_WICK",
+        "PRICE_30_VOLUME_RATIO",
+        "PRICE_5_LOWER_WICK",
+        "PRICE_5_RETURN_CHANGE",
+        "PRICE_60_EFFICIENCY",
+        "PRICE_60_RANGE_EXPANSION"
+      ],
+      "full": {
+        "FILTERS": "DGHI",
+        "FILTER_COUNT": 4,
+        "TP": 168,
+        "STOP": 28,
+        "EARLY_PROFIT": 35,
+        "EARLY_LOSS": 3,
+        "EARLY_FLAT": 0,
+        "TP_STOP_CLOSED": 196,
+        "ALL_CLOSED": 234,
+        "OTHER": 94,
+        "FILTER_REJECTED": 11,
+        "NET": 539.66091774,
+        "GROSS_LOSS": 58.32331095,
+        "PF": 10.25292,
+        "WIN_RATE": 85.7143,
+        "ALL_PROFIT_RATE": 86.7521,
+        "LOSING_TRADES": 31,
+        "TP_LOST": 0,
+        "EARLY_PROFIT_LOST": 0,
+        "NEW_STOPS": 0
+      },
+      "research_only": true,
+      "independent_holdout": false,
+      "live_release_approved": false
+    },
+    {
+      "name": "WITHOUT_UNVERIFIED_TECH",
+      "filters": "ACDFGHI",
+      "rule": [
+        "OR",
+        [
+          "AND",
+          [
+            "FLOW_BIN_10_CVD_CHANGE_15",
+            "GE",
+            -0.2426155447652558
+          ],
+          [
+            "FLOW_BIN_7_REL_BTC_15",
+            "LE",
+            -0.4621262858031928
+          ]
+        ],
+        [
+          "AND",
+          [
+            "REL_BTC_15",
+            "GE",
+            0.0032485109162684322
+          ],
+          [
+            "FLOW_BIN_7_CVD_60",
+            "LE",
+            -0.1208428205516524
+          ]
+        ],
+        [
+          "AND",
+          [
+            "PRICE_5_RETURN_CHANGE",
+            "GE",
+            0.0020748617562639238
+          ],
+          [
+            "PRICE_60_EFFICIENCY",
+            "LE",
+            -0.2993890020366615
+          ]
+        ],
+        [
+          "AND",
+          [
+            "PRICE_5_ATR_PCT",
+            "GE",
+            0.0020341207349080944
+          ],
+          [
+            "FLOW_OKX_7_CVD_5",
+            "LE",
+            -0.19411455596426694
+          ]
+        ],
+        [
+          "AND",
+          [
+            "BTC_RETURN_5",
+            "LE",
+            1.6865368819285464e-06
+          ],
+          [
+            "PRICE_60_RANGE_EXPANSION",
+            "GE",
+            1.429799426934093
+          ]
+        ],
+        [
+          "AND",
+          [
+            "PRICE_30_VOLUME_RATIO",
+            "GE",
+            1.8833522288765345
+          ],
+          [
+            "PRICE_5_LOWER_WICK",
+            "LE",
+            0.04761904761904384
+          ]
+        ],
+        [
+          "AND",
+          [
+            "PRICE_15_CLOSE_LOCATION",
+            "LE",
+            0.047619047619051814
+          ],
+          [
+            "PRICE_30_LOWER_WICK",
+            "GE",
+            0.2931034482758888
+          ]
+        ]
+      ],
+      "rule_sha256": "e3036e720db9d56038ee090bd67612dad45c5b381c0cea2b05a2b645dc3aa6d7",
+      "required_features": [
+        "BTC_RETURN_5",
+        "FLOW_BIN_10_CVD_CHANGE_15",
+        "FLOW_BIN_7_CVD_60",
+        "FLOW_BIN_7_REL_BTC_15",
+        "FLOW_OKX_7_CVD_5",
+        "PRICE_15_CLOSE_LOCATION",
+        "PRICE_30_LOWER_WICK",
+        "PRICE_30_VOLUME_RATIO",
+        "PRICE_5_ATR_PCT",
+        "PRICE_5_LOWER_WICK",
+        "PRICE_5_RETURN_CHANGE",
+        "PRICE_60_EFFICIENCY",
+        "PRICE_60_RANGE_EXPANSION",
+        "REL_BTC_15"
+      ],
+      "full": {
+        "FILTERS": "ACDFGHI",
+        "FILTER_COUNT": 7,
+        "TP": 168,
+        "STOP": 14,
+        "EARLY_PROFIT": 35,
+        "EARLY_LOSS": 3,
+        "EARLY_FLAT": 0,
+        "TP_STOP_CLOSED": 182,
+        "ALL_CLOSED": 220,
+        "OTHER": 108,
+        "FILTER_REJECTED": 26,
+        "NET": 568.84440204,
+        "GROSS_LOSS": 29.13982665,
+        "PF": 20.521201,
+        "WIN_RATE": 92.3077,
+        "ALL_PROFIT_RATE": 92.2727,
+        "LOSING_TRADES": 17,
+        "TP_LOST": 0,
+        "EARLY_PROFIT_LOST": 0,
+        "NEW_STOPS": 0
+      },
+      "research_only": true,
+      "independent_holdout": false,
+      "live_release_approved": false
+    },
+    {
+      "name": "STOP7_FULL",
+      "filters": "ABCDEFGHI",
+      "rule": [
+        "OR",
+        [
+          "AND",
+          [
+            "FLOW_BIN_10_CVD_CHANGE_15",
+            "GE",
+            -0.2426155447652558
+          ],
+          [
+            "FLOW_BIN_7_REL_BTC_15",
+            "LE",
+            -0.4621262858031928
+          ]
+        ],
+        [
+          "AND",
+          [
+            "FLOW_BIN_15_CVD_CHANGE_30",
+            "LE",
+            -0.32106636776631653
+          ],
+          [
+            "TECH_Return Autocorrelation",
+            "GE",
+            0.06863358542281946
+          ]
+        ],
+        [
+          "AND",
+          [
+            "REL_BTC_15",
+            "GE",
+            0.0032485109162684322
+          ],
+          [
+            "FLOW_BIN_7_CVD_60",
+            "LE",
+            -0.1208428205516524
+          ]
+        ],
+        [
+          "AND",
+          [
+            "PRICE_5_RETURN_CHANGE",
+            "GE",
+            0.0020748617562639238
+          ],
+          [
+            "PRICE_60_EFFICIENCY",
+            "LE",
+            -0.2993890020366615
+          ]
+        ],
+        [
+          "AND",
+          [
+            "PRICE_15_DISTANCE_LOW_ATR",
+            "LE",
+            2.0833333333333552
+          ],
+          [
+            "TECH_Flow Absorption",
+            "GE",
+            0.1121049731485949
+          ]
+        ],
+        [
+          "AND",
+          [
+            "PRICE_5_ATR_PCT",
+            "GE",
+            0.0020341207349080944
+          ],
+          [
+            "FLOW_OKX_7_CVD_5",
+            "LE",
+            -0.19411455596426694
+          ]
+        ],
+        [
+          "AND",
+          [
+            "BTC_RETURN_5",
+            "LE",
+            1.6865368819285464e-06
+          ],
+          [
+            "PRICE_60_RANGE_EXPANSION",
+            "GE",
+            1.429799426934093
+          ]
+        ],
+        [
+          "AND",
+          [
+            "PRICE_30_VOLUME_RATIO",
+            "GE",
+            1.8833522288765345
+          ],
+          [
+            "PRICE_5_LOWER_WICK",
+            "LE",
+            0.04761904761904384
+          ]
+        ],
+        [
+          "AND",
+          [
+            "PRICE_15_CLOSE_LOCATION",
+            "LE",
+            0.047619047619051814
+          ],
+          [
+            "PRICE_30_LOWER_WICK",
+            "GE",
+            0.2931034482758888
+          ]
+        ]
+      ],
+      "rule_sha256": "d800a25a7d75169ff89b1ccbdcb1f2c0a5fe8f641c741eda9edb7805a4989262",
+      "required_features": [
+        "BTC_RETURN_5",
+        "FLOW_BIN_10_CVD_CHANGE_15",
+        "FLOW_BIN_15_CVD_CHANGE_30",
+        "FLOW_BIN_7_CVD_60",
+        "FLOW_BIN_7_REL_BTC_15",
+        "FLOW_OKX_7_CVD_5",
+        "PRICE_15_CLOSE_LOCATION",
+        "PRICE_15_DISTANCE_LOW_ATR",
+        "PRICE_30_LOWER_WICK",
+        "PRICE_30_VOLUME_RATIO",
+        "PRICE_5_ATR_PCT",
+        "PRICE_5_LOWER_WICK",
+        "PRICE_5_RETURN_CHANGE",
+        "PRICE_60_EFFICIENCY",
+        "PRICE_60_RANGE_EXPANSION",
+        "REL_BTC_15",
+        "TECH_Flow Absorption",
+        "TECH_Return Autocorrelation"
+      ],
+      "full": {
+        "FILTERS": "ABCDEFGHI",
+        "FILTER_COUNT": 9,
+        "TP": 168,
+        "STOP": 7,
+        "EARLY_PROFIT": 35,
+        "EARLY_LOSS": 3,
+        "EARLY_FLAT": 0,
+        "TP_STOP_CLOSED": 175,
+        "ALL_CLOSED": 213,
+        "OTHER": 115,
+        "FILTER_REJECTED": 35,
+        "NET": 583.03373425,
+        "GROSS_LOSS": 14.95049444,
+        "PF": 39.997622,
+        "WIN_RATE": 96.0,
+        "ALL_PROFIT_RATE": 95.3052,
+        "LOSING_TRADES": 10,
+        "TP_LOST": 0,
+        "EARLY_PROFIT_LOST": 0,
+        "NEW_STOPS": 0
+      },
+      "research_only": true,
+      "independent_holdout": false,
+      "live_release_approved": false
+    }
+  ],
+  "missing_feature_policy": "MISSING_CONDITION_FALSE",
+  "prospective_test_started": false,
+  "research_only": true,
+  "independent_holdout": false,
+  "live_release_approved": false,
+  "export_note": "Model specification only. Original full evaluator JSON (including historical decisions) stays on Oracle. This is not a runtime replacement."
+}

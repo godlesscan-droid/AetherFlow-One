@@ -1,0 +1,347 @@
+{
+  "source_archive_sha256": "2f90c65c7f42eb1c5af14f4f3edadf9a7d022abbc877f2fd60655ba1d54fb49e",
+  "source_files": 55,
+  "source_files_included": 54,
+  "source_files_excluded": [
+    "data/short280-phase1.wtndovb7/short200-phase45-frozen-evaluator.json"
+  ],
+  "entries": [
+    {
+      "path": "data/short280-phase1.wtndovb7/frozen_feature_engine.py",
+      "sha256": "1a684b7c07cf3199a29493997a59d063353b0f5d1cfa2daf5333bba270396320",
+      "bytes": 6892,
+      "included": true
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/phase13-flow-cache.py",
+      "sha256": "7bc65efbcb8141e9864d74926159fb24de42549ecae7e714b7ba589780a6b89c",
+      "bytes": 11087,
+      "included": true
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/phase16-flow-research.py",
+      "sha256": "ddc2786f4a4b516405435f29dc899fefefb6399914adfad83281fcf7a776c752",
+      "bytes": 15210,
+      "included": true
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/phase17-dynamic-flow.py",
+      "sha256": "70c60f61ee303e6a4335447dd8cc3584532a99451ded6dc40e9ff56b07051c30",
+      "bytes": 10058,
+      "included": true
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/phase18-capital-audit.py",
+      "sha256": "91eb87dcbe5864d02aa58a751f3695b019806077d926780a9858378969022ce2",
+      "bytes": 7195,
+      "included": true
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/phase19-dynamic-equity.py",
+      "sha256": "23067da37cb42ef4a9f5069e757564390ba2c444576c4836c2a15d0c9cd2f0b5",
+      "bytes": 10636,
+      "included": true
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/phase22-funding-cache.py",
+      "sha256": "8a9e1529c8bc4b13a862df864bbba4ddbae54e1a242227715bd682777474dfb6",
+      "bytes": 6436,
+      "included": true
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/phase23-funding-attribution.py",
+      "sha256": "eefc36f51a7bec81366e62e2d04409fe629ff516f0c08937702a58d344465741",
+      "bytes": 7078,
+      "included": true
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/phase24-full-funding.py",
+      "sha256": "9ba01b47e09dedf459cc7acc9f52741c83afb56268ed6770cb8880855e911418",
+      "bytes": 6179,
+      "included": true
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/phase25-funding-equity.py",
+      "sha256": "49447c62353de8da814b119ff430531ea1d8b15cc4d0a4be5e40e1851d65ecf6",
+      "bytes": 9431,
+      "included": true
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/phase27-rounded-replay.py",
+      "sha256": "de425f0895d0503c31e25f24b802d883c30ae543de3661a1946c2115969bd592",
+      "bytes": 11016,
+      "included": true
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/phase28-liquidation-stress.py",
+      "sha256": "6fb7b64b66fee79c3c623041b3d27c75d48ff3edf9831914f998c8d67fb1832b",
+      "bytes": 7962,
+      "included": true
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/phase29-record-portfolios.py",
+      "sha256": "54fe544956c65ba4defac89b2d5667b5f55290545053e6be6f966d164f19e664",
+      "bytes": 9559,
+      "included": true
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/phase30-funding-risk.py",
+      "sha256": "414694cc6f854e9d17060b6c36001b955858ae1ee736438a45fb178699c42556",
+      "bytes": 9293,
+      "included": true
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/phase31-mark-history.py",
+      "sha256": "1a043fc8ded25932751e8e985e33ec1fd39696d65c705169f9ca35cfe2fc7dca",
+      "bytes": 7589,
+      "included": true
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/phase33-stop-root-cause.py",
+      "sha256": "b6776cfb0b7cb27dec17d8e266303ac6104facc8cc0790cf5a8b65cb1b25d60b",
+      "bytes": 9264,
+      "included": true
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/phase34-stop-combinations.py",
+      "sha256": "133e63cff17488da68038d542f58aedba67e8e256b675f453fda7f5d46bcf2b4",
+      "bytes": 8950,
+      "included": true
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/phase35-stop27-research.py",
+      "sha256": "8699059dd31595204baaaed44534b6d7ec1fd774af5d07a27d31529000832153",
+      "bytes": 10250,
+      "included": true
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/phase36-stop27-optimize.py",
+      "sha256": "f80b93695270340cf8746f035c808aa6920994a3d3dfbd81b4420874c17a37a6",
+      "bytes": 9208,
+      "included": true
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/phase37-stop13-audit.py",
+      "sha256": "bed715804943ed1fc881c12331b3b1021534a4654d6d0f62078d8285d0dca828",
+      "bytes": 5351,
+      "included": true
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/phase38-stop13-optimize.py",
+      "sha256": "ac88ea2aab7617de1ea62856d001762150a2db23e25b35da0c9e124d6f8b03cf",
+      "bytes": 6384,
+      "included": true
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/phase39-stop7-audit.py",
+      "sha256": "28fe48f9c1e45cf608a23ae69208a3e44467ca7875bc3c26d966d0e316697eeb",
+      "bytes": 6889,
+      "included": true
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/phase41-flow-parity.py",
+      "sha256": "a66743e8c87c901c0922544ad0caa8ea62ac94c7a7be21f3753189908dc20534",
+      "bytes": 7291,
+      "included": true
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/phase42-flow-source-audit.py",
+      "sha256": "bfd7dcd710a545930fd0fbca8c85928ce24097da2f670fc1debd9df129fb9e4c",
+      "bytes": 6437,
+      "included": true
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/phase43-technical-audit.py",
+      "sha256": "30c1350322807e61eab2c78a6a78acc0958e79d17fdb742d188e71413552f665",
+      "bytes": 6309,
+      "included": true
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/phase44-final-feature-audit.py",
+      "sha256": "0a26325c5cb1157cbd2fff8916b4114d62e1f8c35d55e3accf0ca33e804bbb8e",
+      "bytes": 4310,
+      "included": true
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/phase45-frozen-evaluator.py",
+      "sha256": "c07425fc1dba98566c0b20c81f7c7cf1cde0c3076418cc1d5c43ff2cef2f7895",
+      "bytes": 5129,
+      "included": true
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/phase47-feature-parity.py",
+      "sha256": "a713d15887e081959cab3985a3bcb96abfd01803870e219ba85770df767f4692",
+      "bytes": 4616,
+      "included": true
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/phase48-original-entry-parity.py",
+      "sha256": "75479460437460a0ab643f8e42b1c5fda4c7158e48cbe4ba3ac8b1c17f80c3e1",
+      "bytes": 5638,
+      "included": true
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/phase49-admission-audit.py",
+      "sha256": "8e43fff7306295334900badf534fb5d378535f460a536560fc44724b20224b47",
+      "bytes": 8388,
+      "included": true
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/phase50-original-policy-audit.py",
+      "sha256": "21d7d994d80c35cd315bbda0a3801ea25cdcf51275d1b45d842b43bf257972d2",
+      "bytes": 6556,
+      "included": true
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/phase51-admission-lineage.py",
+      "sha256": "0ee53e90b306ce8d940dbb66aff5410af6b97b93979dff32be6bdbd99ccfc28a",
+      "bytes": 6762,
+      "included": true
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/phase52-parent-mask-audit.py",
+      "sha256": "425a28140f98bffd74aac1074a6330c74fd5ec81d5aeb0083035d8a7cf91ed97",
+      "bytes": 5837,
+      "included": true
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/phase53-recovered-technical.py",
+      "sha256": "aef3ffc1d6395d6faa546bb3084cf588f2d66defa7e34999d0feb4d04199c1c3",
+      "bytes": 8433,
+      "included": true
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/phase54-entry-feature-audit.py",
+      "sha256": "bcfe2f2e47b5b16810efeb93adc83a8f90162acf231988ea41fab6dbe6efb301",
+      "bytes": 7667,
+      "included": true
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/phase55-prospective-evidence.py",
+      "sha256": "52e15181e0d4404f885bfebe128b01731280f5fd18d6f7be8882f74cdd67db64",
+      "bytes": 8857,
+      "included": true
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/phase70-preentry.py",
+      "sha256": "db3b7c562cce63cd632ed6b8242d3074d74ca4efba24ee04ff6698b69bbc18cb",
+      "bytes": 15049,
+      "included": true
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/phase71-admission.py",
+      "sha256": "7a783f6c845f91a0888ac51e4379e1160dca96f325cdc42807bd22c8b77f2a15",
+      "bytes": 8166,
+      "included": true
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/phase72-paper-ledger.py",
+      "sha256": "c8637257dbb2330f9cf705091297f972863c15028786a5d18bdf6e6b8b2f1229",
+      "bytes": 7819,
+      "included": true
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/phase73-execution.py",
+      "sha256": "41065ea7e1990d85aa2f3a74fdb14687bea11a5fc959f94b5b8080e4c4226807",
+      "bytes": 19411,
+      "included": true
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/short200-phase45-frozen-evaluator.json",
+      "sha256": "0a65876fb3d7e763ad3d43e1f9c6eb79f2d9261b5d33123f531df93418f7edc5",
+      "bytes": 294774,
+      "included": false
+    },
+    {
+      "path": "data/short280-phase1.wtndovb7/short200-phase47-feature-parity.json",
+      "sha256": "0002b16515a886e0ef2ed0ff7024844d78a08457dc388fe0843228ef7713d1fa",
+      "bytes": 410,
+      "included": true
+    },
+    {
+      "path": "ops/derivatives-retention.sh",
+      "sha256": "6a50fb20ff110684922214c963f145ef0e8ef94d836a9d91e5b9a9f19f345019",
+      "bytes": 1579,
+      "included": true
+    },
+    {
+      "path": "ops/disk-check.sh",
+      "sha256": "6118293c2cf353127cc672a974d4264f81d196a7a2b87c0abcfb89c9e6400d3a",
+      "bytes": 82,
+      "included": true
+    },
+    {
+      "path": "ops/disk-guard.sh",
+      "sha256": "c4689884fbce9728e8a701ae4dd81ab0a90f44bca05a61664f756cfedc5cf839",
+      "bytes": 237,
+      "included": true
+    },
+    {
+      "path": "ops/ensemble_cycle.sh",
+      "sha256": "a4301e2b60c19ff2637b2a741259961c02d260db632c18f694904349d9a16456",
+      "bytes": 255,
+      "included": true
+    },
+    {
+      "path": "ops/ensemble_dataset.py",
+      "sha256": "7d526d59d6c62af7b342a1023c7192da2e2f296c06a9b409957f03215e3a2f59",
+      "bytes": 8557,
+      "included": true
+    },
+    {
+      "path": "ops/ensemble_train.py",
+      "sha256": "049b8f32d093f9a68e7038526af9736579e98e0c57bb28dcec859f86bf517098",
+      "bytes": 3918,
+      "included": true
+    },
+    {
+      "path": "ops/four_strategies.py",
+      "sha256": "f8017efd2da16c67a6e5dfb6fb3df0df1b3095a17cc334f701d83df32a94e395",
+      "bytes": 21904,
+      "included": true
+    },
+    {
+      "path": "ops/matrix_research.py",
+      "sha256": "5c2abfa9e21367fe43c48ac45a18256388a956f8834d87803d4030a06bd634e4",
+      "bytes": 35503,
+      "included": true
+    },
+    {
+      "path": "ops/paper_audit.py",
+      "sha256": "88d993e0f38652c5340cf3d0175a754b111e54c7e33efd8f855b9cbe9aa58802",
+      "bytes": 12302,
+      "included": true
+    },
+    {
+      "path": "ops/rinng_oi.py",
+      "sha256": "1e77c8bf699a7712beecf93964dd442f4e49fb2e76e0bd47b6c055a20a3a139a",
+      "bytes": 3595,
+      "included": true
+    },
+    {
+      "path": "ops/rinng_projection.py",
+      "sha256": "9aaf1684167ec1f596195144ec7d47c8e44f8cdcef73554265584c92f7bcf9ea",
+      "bytes": 3235,
+      "included": true
+    },
+    {
+      "path": "ops/rinng_scan.py",
+      "sha256": "9edb654a5cafa77f30e15fee4b707212944d5144f440353c229721a3b7ef64ae",
+      "bytes": 23697,
+      "included": true
+    },
+    {
+      "path": "ops/six_portfolios.py",
+      "sha256": "9688b04e602c793be16fbe655bd143fe002abf4c3127d681822ac78fddb87387",
+      "bytes": 20586,
+      "included": true
+    }
+  ],
+  "deployable": false,
+  "notes": [
+    "Historical evaluator JSON remains on Oracle. Sanitized model specification is separate.",
+    "Runtime config, systemd definitions, phase53 technical parity JSON and prospective evidence state were not exported.",
+    "Original Python/shell/SQL files copied byte-for-byte; no execution or deployment.",
+    "Heuristic credential scan only, not a guarantee."
+  ]
+}
