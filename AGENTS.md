@@ -38,3 +38,8 @@ Son güncelleme: 30 Kasım 2026. Yeni oturumlarda önce bu dosyayı oku. Tamamla
 ## 4. Bir sonraki işlem
 
 Oracle çalışan son sürümünü GitHub'a güvenli aktarma ve eski kaynakları doğruladıktan sonra ayırma. Oracle erişimi/doğrudan çalıştırma yetkisi ve güncel otomasyon henüz doğrulanmadı. Bu dosyanın eklenmesi kaynak aktarımı, servis değişikliği veya canlı dağıtım anlamına gelmez. İlerlemeyi bu dosyada güncelle; önceki tamamlanmış işleri tekrar başlatma.
+
+### Aktarım hazırlığı
+
+- 30 Kasım 2026: `backup/pre-oracle-sync-20261130` ve `import/oracle-runtime-20261130` dalları 334b0de commit'inden oluşturuldu. Ana dalın eski koduna dokunulmadı.
+- Sıradaki zorunlu adım: Oracle'dan kaynak dosyalarının salt okunur, ayrı bir paket olarak alınması; içerik ve bağımlılık incelemesi yapılmadan GitHub'a kod yüklenmeyecek. Oracle'a doğrudan erişim yok; bir defalık kullanıcı aktarımı gerekli. Çalışan servisleri değiştirme.
