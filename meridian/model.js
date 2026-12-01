@@ -151,6 +151,7 @@ function meridian() {
   function run(raw,dates=DATE){
     const all=Object.fromEntries(Object.entries(raw).map(([k,v])=>[k,series(v,dates.start,dates.end)]));
     const {sets,stats}=samples(all,dates);
+    requireThat(stats.label_gap===0,"future outcome gaps: cannot make an unbiased complete-cohort portfolio comparison");
     requireThat(sets.validation.length>=300&&sets.test.length>=300,"insufficient unseen samples");
     const model=fit(sets.train,dates.trainEnd);
     const validation={prediction:metrics(sets.validation,model),model:portfolio(sets.validation,model,"model"),momentum:portfolio(sets.validation,model,"momentum")};
@@ -174,7 +175,7 @@ function meridian() {
     for(const side of [1,-1])assert(outcome(series(both,start,end),300,side,.01).reason==="SL","same candle stop");
     const y=outcome(s,300,1,.01);assert(y.stressR<y.netR&&y.open===start+302*M,"cost lag");
     const dates={start,trainEnd:start+3000*M,validationEnd:start+4500*M,end};
-    const out=run(raw,dates);assert(out.model.trainRows>=300&&out.test.model.balance===500+out.test.model.net||Math.abs(out.test.model.balance-500-out.test.model.net)<1e-8,"ledger");
+    const out=run(raw,dates);assert(out.model.trainRows>=300&&Math.abs(out.test.model.balance-500-out.test.model.net)<1e-8,"ledger");
     const rows=samples({BTCUSDT:s,ETHUSDT:b},dates).sets;assert(rows.train.every(r=>r.mature<dates.trainEnd)&&rows.validation.every(r=>r.t>=dates.trainEnd&&r.mature<dates.validationEnd),"purge");
     let rejected=false;try{fit([...rows.train,rows.test[0]],dates.trainEnd);}catch(e){rejected=true;}assert(rejected,"holdout rejection");
     const m1=fit(rows.train,dates.trainEnd);rows.test[0].stressR=1e9;assert(JSON.stringify(m1)===JSON.stringify(fit(rows.train,dates.trainEnd)),"holdout invariance");
