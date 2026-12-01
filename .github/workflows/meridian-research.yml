@@ -1,0 +1,43 @@
+name: Meridian V1 isolated research
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'meridian/**'
+      - '.github/workflows/meridian-research.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: meridian-v1-research
+  cancel-in-progress: true
+jobs:
+  frozen-research:
+    if: github.event_name == 'workflow_dispatch' || (github.head_ref == 'research/meridian-v1' && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout isolated candidate
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Core self-tests and syntax
+        run: |
+          node --version
+          python3 --version
+          python3 -m py_compile meridian/archive.py
+          node --check meridian/model.js
+          node meridian/model.js
+      - name: Public futures data, verified checksums
+        run: python3 meridian/archive.py "$RUNNER_TEMP/meridian-bars.json"
+      - name: Fit training only and evaluate frozen holdouts
+        run: |
+          node --max-old-space-size=4096 meridian/model.js "$RUNNER_TEMP/meridian-bars.json" "$RUNNER_TEMP/meridian-report.json"
+          cat "$RUNNER_TEMP/meridian-report.json" >> "$GITHUB_STEP_SUMMARY"
+      - name: Save only research summary
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: meridian-v1-report
+          path: ${{ runner.temp }}/meridian-report.json
+          retention-days: 7
+          if-no-files-found: error
