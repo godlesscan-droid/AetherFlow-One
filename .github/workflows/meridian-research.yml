@@ -1,9 +1,10 @@
-name: Meridian V1 isolated research
+name: Meridian isolated nonlinear research
 on:
   pull_request:
     branches: [main]
     paths:
       - 'meridian/**'
+      - 'research/meridian/**'
       - '.github/workflows/meridian-research.yml'
   workflow_dispatch:
 permissions:
@@ -16,28 +17,32 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || (github.head_ref == 'research/meridian-v1' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      OMP_NUM_THREADS: '2'
+      OPENBLAS_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
     steps:
       - name: Checkout isolated candidate
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Core self-tests and syntax
+      - name: Test existing causal engine
         run: |
-          node --version
-          python3 --version
-          python3 -m py_compile meridian/archive.py
+          python3 -m py_compile meridian/archive.py research/meridian/learned.py
           node --check meridian/model.js
           node meridian/model.js
-      - name: Public futures data, verified checksums
-        run: python3 meridian/archive.py "$RUNNER_TEMP/meridian-bars.json"
-      - name: Fit training only and evaluate frozen holdouts
+      - name: Install pinned research dependencies
         run: |
-          node --max-old-space-size=4096 meridian/model.js "$RUNNER_TEMP/meridian-bars.json" "$RUNNER_TEMP/meridian-report.json"
+          python3 -m venv "$RUNNER_TEMP/meridian-venv"
+          "$RUNNER_TEMP/meridian-venv/bin/python" -m pip install --disable-pip-version-check --no-cache-dir numpy==2.3.5 scikit-learn==1.8.0
+      - name: Train and evaluate fresh chronological holdout
+        run: |
+          "$RUNNER_TEMP/meridian-venv/bin/python" research/meridian/learned.py "$RUNNER_TEMP/meridian-report.json"
           cat "$RUNNER_TEMP/meridian-report.json" >> "$GITHUB_STEP_SUMMARY"
-      - name: Save only research summary
+      - name: Save research summary only
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: meridian-v1-report
+          name: meridian-nonlinear-report
           path: ${{ runner.temp }}/meridian-report.json
           retention-days: 7
           if-no-files-found: error
