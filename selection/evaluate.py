@@ -144,7 +144,7 @@ def download():
 # External hypotheses, not claims of literal replication.
 RULES={
  "relative_reversal_4h":(4,1),
- "relative_momentum_weekly":(168,336),
+ "relative_momentum_daily":(24,336),
  "relative_funding_daily":(24,168),
 }
 # Prior data only: every feature ends 1 hour BEFORE the decision fill.
