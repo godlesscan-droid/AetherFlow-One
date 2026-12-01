@@ -102,10 +102,12 @@ def archive(task):
                     need(t not in b,"repair duplicate");b[t]=(o,h,l,c)
         for hour in sorted(missing):
             b=blocks.get(hour,{})
+            if set(b)!=set(range(hour,hour+H,300000)) and k=="markPriceKlines":
+                continue  # recorded separately; actual trade OHLC proxy in research only
             need(set(b)==set(range(hour,hour+H,300000)),f"unrecoverable missing hour {s} {k} {hour}")
             bb=[b[t] for t in sorted(b)]
             result[hour]=(bb[0][0],max(x[1] for x in bb),min(x[2] for x in bb),bb[-1][3])
-        repairs.append({"source":"5m archive","sha256":hash5,"hours":sorted(missing)})
+        repairs.append({"source":"5m archive","sha256":hash5,"hours":sorted(missing & result.keys()),"unrecovered_hours":sorted(missing-result.keys())})
         print("EXACT_5M_REPAIR",s,k,month,len(missing),flush=True)
     return s,k,result,{"symbol":s,"kind":k,"month":month,"rows":len(result),"sha256":checksum,"repairs":repairs}
 def download():
@@ -120,7 +122,13 @@ def download():
                 dest[t]=r
             manifest.append(info)
             if len(manifest)%72==0:print("ARCHIVES_VERIFIED",len(manifest),len(tasks),flush=True)
+    mark_proxies={}
     for s,v in data.items():
+        missing=sorted(set(range(ACCOUNT_START,END,H))-v["markPriceKlines"].keys())
+        mark_proxies[s]=missing
+        for t in missing:
+            need(t in v["klines"],"no actual price available for mark proxy")
+            v["markPriceKlines"][t]=v["klines"][t]
         for k in ("klines","markPriceKlines"):
             begin=START if k=="klines" else ACCOUNT_START
             need(len(v[k])==(END-begin)//H and all(t in v[k] for t in range(begin,END,H)),s+" incomplete "+k)
@@ -130,7 +138,8 @@ def download():
         for a,b in zip(dates,dates[1:]):
             need(0<b-a<=8*H and (b-a)//H in (rates[a][1],rates[b][1]),s+" funding cadence "+str((a,b)))
         v["fundingRate"]={t:rates[t] for t in dates}
-    return data,manifest
+    print("MARK_PROXY_HOURS",json.dumps(mark_proxies),flush=True)
+    return data,manifest,mark_proxies
 
 def channel_step(prices,position,trail):
     """Appendix long-short breakout precedence, previous stop for exit.
@@ -299,7 +308,7 @@ def main():
     selftest()
     if a.selftest:return
     need(a.report is not None,"report path required")
-    data,manifest=download();weights=build_weights(data)
+    data,manifest,mark_proxies=download();weights=build_weights(data)
     results={}
     for name,begin,end in (("replication_2024",ts(2024,1),ts(2025,1)),("post_paper_2025",ts(2025,5),ts(2026,1)),("unseen_2026",ts(2026,1),END)):
         model=simulate(data,weights,begin,end)
@@ -308,7 +317,7 @@ def main():
         results[name]={"model":model,"double_cost":stress,"same_target_magnitude_long_control":control,"paired_direction_bootstrap":bootstrap_delta(model,control)}
         print("PERIOD",name,json.dumps({k:compact(v) if "daily_equity" in v else v for k,v in results[name].items()},allow_nan=False),flush=True)
     t=results["unseen_2026"];m=t["model"]
-    gates={"positive_2026":m["net_usdt"]>0,"positive_2025":results["post_paper_2025"]["model"]["net_usdt"]>0,
+    gates={"complete_original_mark_or_exact_repair":not any(mark_proxies.values()),"positive_2026":m["net_usdt"]>0,"positive_2025":results["post_paper_2025"]["model"]["net_usdt"]>0,
         "positive_double_cost":t["double_cost"]["net_usdt"]>0,"pf_gt_one":(m["episode_profit_factor"] or 0)>1,
         "positive_direction_advantage":m["net_usdt"]>t["same_target_magnitude_long_control"]["net_usdt"],
         "bootstrap_lower_positive":t["paired_direction_bootstrap"]["ci95"][0]>0,
@@ -317,8 +326,8 @@ def main():
         "status":"RESEARCH_GATES_PASS_PROSPECTIVE_PENDING" if all(gates.values()) else "RESEARCH_GATES_NOT_MET",
         "source":"https://www.sfi.ch/en/publications/n-25-80-catching-crypto-trends-a-tactical-approach-for-bitcoin-and-altcoins",
         "parameters":{"windows_days":WINDOWS,"annual_asset_vol_target":.25,"vol_days":90,"per_asset_preallocation_cap":2.,"gross_target_cap":1.,"rebalance_relative_deadband":.20,"execution_delay_hours":1,"initial_usdt":INITIAL,"fee_side":FEE,"slippage_side":SLIP},
-        "universe":SYMBOLS,"archives":manifest,"data_counts":{s:{k:len(v) for k,v in d.items()} for s,d in data.items()},
-        "results":results,"gates":gates,"limitations":["Adaptation not exact paper replication: fixed six survivors, not monthly top20 survivorship-free universe; perpetual futures rather than aggregated spot; extra hour delay, gross cap1x, marks and costs.","Funding actual historical rates, settlement times rounded within 60 seconds, mark open proxy, pre-trade positions at coincident timestamp. Archive availability not observed original receipts.","Hourly marked portfolio, simultaneous adverse extremes are a conservative stress approximation, not exact drawdown path. Gross cap at rebalance only; exposure drifts; no exchange liquidation, lot size or fill-depth model. No fixed TP or intraday stop; daily close exits. No .5% per-trade stop or 10x leverage; separate portfolio research, original policies unchanged. No real orders or prospective validation.","2026 is held out from implementation tuning, not proven untouched by every external study. Block bootstrap descriptive, not proof of universal edge."] }
+        "universe":SYMBOLS,"archives":manifest,"mark_proxy_hours":mark_proxies,"data_counts":{s:{k:len(v) for k,v in d.items()} for s,d in data.items()},
+        "results":results,"gates":gates,"limitations":["Adaptation not exact paper replication: fixed six survivors, not monthly top20 survivorship-free universe; perpetual futures rather than aggregated spot; extra hour delay, gross cap1x, marks and costs.","Funding actual historical rates, settlement times rounded within 60 seconds, mark open proxy, pre-trade positions at coincident timestamp. Archive availability not observed original receipts. Unrecoverable mark hours use actual traded OHLC as an explicitly recorded valuation/funding-price proxy, never as verified marks; any such proxy blocks complete-data gate.","Hourly marked portfolio, simultaneous adverse extremes are a conservative stress approximation, not exact drawdown path. Gross cap at rebalance only; exposure drifts; no exchange liquidation, lot size or fill-depth model. No fixed TP or intraday stop; daily close exits. No .5% per-trade stop or 10x leverage; separate portfolio research, original policies unchanged. No real orders or prospective validation.","2026 is held out from implementation tuning, not proven untouched by every external study. Block bootstrap descriptive, not proof of universal edge."] }
     a.report.write_text(json.dumps(report,indent=2,allow_nan=False))
     print("POLARIS_RESULT",json.dumps({"status":report["status"],"gates":gates,"archives":len(manifest),"data_counts":report["data_counts"]},allow_nan=False),flush=True)
 if __name__=="__main__":main()
