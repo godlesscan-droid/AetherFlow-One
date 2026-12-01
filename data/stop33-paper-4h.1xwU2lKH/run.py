@@ -1,3 +1,4 @@
+import argparse
 import os,sys,json,time,math,re,sqlite3,hashlib,fcntl,traceback
 from collections import Counter
 from pathlib import Path
@@ -7,7 +8,7 @@ from urllib.error import HTTPError
 import numpy as np
 import polars as pl
 import matrix_research as m
-core=m.core; D=Path('data'); out=Path(sys.argv[1]); statefile=out/'state.json'
+core=m.core; D=Path('data')
 assert json.load(open('config/paper.json'))['dry_run'] is True
 assert hashlib.sha256(Path('ops/six_portfolios.py').read_bytes()).hexdigest()=='9688b04e602c793be16fbe655bd143fe002abf4c3127d681822ac78fddb87387'
 assert hashlib.sha256(Path('ops/matrix_research.py').read_bytes()).hexdigest()=='5c2abfa9e21367fe43c48ac45a18256388a956f8834d87803d4030a06bd634e4'
@@ -18,6 +19,24 @@ def route(f):
     return ((1.25,2.3) if high else (.8,1.5)) if fail else ((1.2,1.7) if high else (1.,1.9))
 assert route({})==(1.,1.9) and route({'Approach Acceleration':-.3,'Volume Exhaustion':1})==(1.25,2.3)
 assert route({'Approach Acceleration':-.2,'Volume Exhaustion':1})==(1.2,1.7) and route({'Approach Acceleration':-.3})==(.8,1.5)
+
+
+def short_exit_bar(position, bar):
+    result = core.exit_bar(position, bar, 'S0')
+    if result is None or not result[2]:
+        return result
+    # When both levels are touched, only the opening price establishes order.
+    if bar['o'] <= position['target']:
+        return 'TP', position['target'] * (1 + core.SLIP), False
+    if bar['o'] >= position['stop']:
+        return 'SL', result[1], False
+    return result
+
+
+def entry_chase_pct(entry, source_entry):
+    return 100 * (1 - entry / source_entry)
+
+
 def hurst_rs(x):
     scales=[]; ratios=[]
     for n in (8,16,32):
@@ -102,21 +121,34 @@ def features(g):
     except Exception as e: errors.append('1m:'+type(e).__name__)
     return f,cut,pub,errors
 
-def save(s):
+def save(s,statefile):
     p=statefile.with_suffix('.tmp'); p.write_text(json.dumps(s,allow_nan=False)); p.replace(statefile)
-def report(s,window=False):
+def report(s,out,window=False):
     rows=list(s['trades'].values()); c=Counter(x['status'] for x in rows); closed=[x for x in rows if x['status'] in ('TP','SL')]; p=[x['pnl'] for x in closed]; loss=-sum(min(x,0) for x in p); gain=sum(max(x,0) for x in p)
     strict=[x for x in rows if not x['missing']]; sc=Counter(x['status'] for x in strict)
     assert all(x['side']=='short' for x in rows), 'NON_SHORT_TRADE'
-    r=dict(group='STOP33_SHORT_ONLY',window_snapshot=window,side='short',long_entries=0,entered=sum('opened' in x for x in rows),start=core.iso(s['start']),entry_end=core.iso(s['end']),now=core.iso(int(time.time())),counts=s['counts'],tp=c['TP'],stop=c['SL'],open=c['OPEN'],pending=c['PENDING'],ambiguous=c['AMBIGUOUS'],unknown=c['UNKNOWN'],ineligible=c['INELIGIBLE'],net=sum(p),net_stop_first=sum(x.get('pnl',0) for x in rows if x['status'] in ('TP','SL','AMBIGUOUS')),tp_rate=100*c['TP']/len(closed) if closed else None,pf=gain/loss if loss else None,all_feature_values_present_counts=dict(sc),all_feature_values_present_net=sum(x.get('pnl',0) for x in strict if x['status'] in ('TP','SL')),funding_included=False,portfolio_cap=False,real_orders=False,entry_price='NEXT_MINUTE_OPEN_PROXY',source='NEW_MATRIX_COMMON_GROUPS_ONLY',missing_policy='KEEP_BASELINE',basis_identity_verified=False,parquet_receipt_verified=False,release_ready=False)
+    r=dict(group='STOP33_SHORT_ONLY',window_snapshot=window,side='short',long_entries=0,entered=sum('opened' in x for x in rows),start=core.iso(s['start']),entry_end=core.iso(s['end']),now=core.iso(int(time.time())),counts=s['counts'],tp=c['TP'],stop=c['SL'],open=c['OPEN'],pending=c['PENDING'],ambiguous=c['AMBIGUOUS'],unknown=c['UNKNOWN'],ineligible=c['INELIGIBLE'],max_entry_chase_pct=s.get('max_entry_chase_pct'),net=sum(p),net_stop_first=sum(x.get('pnl',0) for x in rows if x['status'] in ('TP','SL','AMBIGUOUS')),tp_rate=100*c['TP']/len(closed) if closed else None,pf=gain/loss if loss else None,all_feature_values_present_counts=dict(sc),all_feature_values_present_net=sum(x.get('pnl',0) for x in strict if x['status'] in ('TP','SL')),funding_included=False,portfolio_cap=False,real_orders=False,entry_price='NEXT_MINUTE_OPEN_PROXY',source='NEW_MATRIX_COMMON_GROUPS_ONLY',missing_policy='KEEP_BASELINE',basis_identity_verified=False,parquet_receipt_verified=False,release_ready=False)
     p=out/'report.tmp'; p.write_text(json.dumps(r,indent=2)); p.replace(out/'report.json'); print('STOP33_PAPER',json.dumps(r),flush=True)
     if window:
         p=out/'four-hour-report.tmp'; p.write_text(json.dumps(r,indent=2)); p.replace(out/'four-hour-report.json'); print('STOP33_4H_WINDOW_COMPLETE',str(out/'four-hour-report.json'),flush=True)
 def count(s,k): s['counts'][k]=s['counts'].get(k,0)+1
 
 def main():
+    parser = argparse.ArgumentParser(description='Run the STOP33 SHORT paper strategy')
+    parser.add_argument('out', type=Path)
+    parser.add_argument('--max-entry-chase-pct', type=float,
+                        help='Skip a SHORT when its entry has already fallen this percent from the Matrix entry')
+    args = parser.parse_args()
+    max_chase = args.max_entry_chase_pct
+    if max_chase is not None and (not math.isfinite(max_chase) or max_chase <= 0):
+        parser.error('--max-entry-chase-pct must be positive and finite')
+    out = args.out
+    statefile = out / 'state.json'
     lock=open(D/'stop33-paper-4h.lock','a'); fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-    if statefile.exists(): s=json.load(open(statefile))
+    if statefile.exists():
+        s=json.load(open(statefile))
+        if s.get('max_entry_chase_pct') != max_chase:
+            parser.error('Use the existing chase threshold when resuming, or choose a new output directory')
     else:
         source=json.load(open(D/'matrix-research.json')); now=int(time.time())
         assert source['cursor']>=now-900,('STALE_MATRIX_CURSOR',core.iso(source['cursor']))
@@ -124,7 +156,7 @@ def main():
         # Probe DB before the clock starts. Existing trades are never imported.
         core.load_bars(['BTC-USDT-PERP'],now//60*60-180,now//60*60-60)
         now=int(time.time()); start=(now//60+1)*60
-        s=dict(start=start,end=start+14400,seen=[],used=[],trades={},counts={}); save(s)
+        s=dict(start=start,end=start+14400,seen=[],used=[],trades={},counts={},max_entry_chase_pct=max_chase); save(s,statefile)
     print('STOP33_SHORT_ONLY_NO_REAL_ORDERS',flush=True)
     print('STOP33_PAPER_STARTED',core.iso(s['start']),core.iso(s['end']),str(out),flush=True)
     while True:
@@ -144,45 +176,56 @@ def main():
                     x['status']='UNKNOWN'; x['reason']='CANDLE_GAP'; count(s,'CANDLE_GAP'); break
                 if x['status']=='PENDING':
                     assert x['side']=='short' and s['start']<=u<s['end']
-                    raw=b['o']; e=raw*(1-core.SLIP); lv,err=m.levels({'sign':-1},e,'HYBRID',x['context15'])
+                    raw=b['o']; e=raw*(1-core.SLIP)
+                    source_entry = x['source_entry']
+                    chase = entry_chase_pct(e,source_entry) if num(source_entry) and source_entry > 0 else None
+                    if max_chase is not None and chase is None:
+                        x.update(status='INELIGIBLE',reason='INVALID_SOURCE_ENTRY')
+                        count(s,'INVALID_SOURCE_ENTRY')
+                        break
+                    if max_chase is not None and chase >= max_chase:
+                        x.update(status='INELIGIBLE',reason='ENTRY_CHASE',entry_difference_pct=-chase)
+                        count(s,'ENTRY_CHASE')
+                        break
+                    lv,err=m.levels({'sign':-1},e,'HYBRID',x['context15'])
                     if err: x.update(status='INELIGIBLE',reason=err); break
                     k,rr=x['geometry']; d=(lv[0]-e)*k; stop=e+d; target=e-rr*d
                     p=core.position(dict(sign=-1,stop=stop,target=target),raw,500.,u)
                     if p is None or target<=0: x.update(status='INELIGIBLE',reason='RISK_REJECT'); break
-                    x.update(status='OPEN',position=p,entry=e,stop=stop,target=target,qty=p['qty'],opened=u,entry_difference_pct=100*(e/x['source_entry']-1)); s['used'].append(x['tag']); count(s,'ENTERED')
-                p=x['position']; res=core.exit_bar(p,b,'S0'); x['next']=u+60
+                    x.update(status='OPEN',position=p,entry=e,stop=stop,target=target,qty=p['qty'],opened=u,entry_difference_pct=-chase if chase is not None else None); s['used'].append(x['tag']); count(s,'ENTERED')
+                p=x['position']; res=short_exit_bar(p,b); x['next']=u+60
                 if res:
                     reason,price,amb=res; pnl=p['qty']*(-(price-p['entry'])-core.FEE*(price+p['entry']))
                     x.update(status='AMBIGUOUS' if amb else reason,reason=reason,closed=u+60,exit=price,pnl=pnl); break
-            save(s)
+            save(s,statefile)
         if s['start']<=now<s['end']:
             source=json.load(open(D/'matrix-research.json')); seen=set(s['seen']); used=set(s['used']); busy={x['symbol'] for x in s['trades'].values() if x['status'] in ('PENDING','OPEN','UNKNOWN')}; pending_tags={x['tag'] for x in s['trades'].values() if x['status'] in ('PENDING','OPEN','UNKNOWN')}
             for key,g in sorted(source['groups'].items(),key=lambda kv:(kv[1]['opened'],kv[0])):
                 if time.time()>=s['end']: break
                 if key in seen or g['opened']<s['start'] or g['opened']>=s['end'] or g.get('admission_policy')!=m.INDEPENDENT_POLICY: continue
                 if g['side']!='short':
-                    s['seen'].append(key); seen.add(key); count(s,'NON_SHORT_IGNORED'); save(s); continue
+                    s['seen'].append(key); seen.add(key); count(s,'NON_SHORT_IGNORED'); save(s,statefile); continue
                 s['seen'].append(key); seen.add(key); count(s,'NEW_SHORT_GROUP')
                 r=g['models'].get('F01-HYBRID',{})
                 # Entry metadata only; never use later TP/SL, pnl or status to choose.
                 if not num(g.get('chop')) or g['chop']>=61.8 or not num(r.get('qty')) or r['qty']<=0 or not num(r.get('stop')) or not g.get('context15'):
-                    count(s,'ORIGINAL_A_REJECT'); save(s); continue
-                if g['symbol'] in busy or g['tag'] in used or g['tag'] in pending_tags: count(s,'DUPLICATE_OR_BUSY'); save(s); continue
+                    count(s,'ORIGINAL_A_REJECT'); save(s,statefile); continue
+                if g['symbol'] in busy or g['tag'] in used or g['tag'] in pending_tags: count(s,'DUPLICATE_OR_BUSY'); save(s,statefile); continue
                 try: f,cut,pub,errs=features(g)
-                except Exception as e: count(s,'SNAPSHOT_OR_FEATURE_ERROR'); print('CANDIDATE_ERROR',key,str(e)[:180],flush=True); save(s); continue
+                except Exception as e: count(s,'SNAPSHOT_OR_FEATURE_ERROR'); print('CANDIDATE_ERROR',key,str(e)[:180],flush=True); save(s,statefile); continue
                 missing=[k for k,_,_ in ANCHOR if not num(f.get(k))]+[k for k in ('Approach Acceleration','Volume Exhaustion') if not num(f.get(k))]
                 blocked=[k for k,op,z in ANCHOR if num(f.get(k)) and not (f[k]<z if op=='<' else f[k]>=z)]
                 now2=int(time.time()); due=(now2//60+1)*60
                 assert g['side']=='short'
                 evidence=dict(key=key,side='short',symbol=g['symbol'],tag=g['tag'],source_opened=g['opened'],source_entry=g['entry'],cut=cut,published=pub,observed=now2,features=f,missing=missing,blocked=blocked,errors=errs,geometry=route(f),scheduled_entry=due)
                 with (out/'candidate-evidence.jsonl').open('a') as fp: fp.write(json.dumps(evidence,allow_nan=False)+'\n')
-                if blocked: count(s,'FILTER_BLOCK'); save(s); continue
-                if due>=s['end']: count(s,'ENTRY_WINDOW_ENDED'); save(s); continue
-                s['trades'][key]=dict(evidence,status='PENDING',next=due,context15=g['context15']); busy.add(g['symbol']); pending_tags.add(g['tag']); count(s,'SCHEDULED'); save(s)
-        save(s)
+                if blocked: count(s,'FILTER_BLOCK'); save(s,statefile); continue
+                if due>=s['end']: count(s,'ENTRY_WINDOW_ENDED'); save(s,statefile); continue
+                s['trades'][key]=dict(evidence,status='PENDING',next=due,context15=g['context15']); busy.add(g['symbol']); pending_tags.add(g['tag']); count(s,'SCHEDULED'); save(s,statefile)
+        save(s,statefile)
         if window_pending and mature>=s['end'] and all(x['status'] not in ('PENDING','OPEN') or x['next']>=s['end'] for x in s['trades'].values()):
-            report(s,window=True)
-        else: report(s)
+            report(s,out,window=True)
+        else: report(s,out)
         if (out/'four-hour-report.json').exists() and now>=s['end'] and not any(x['status'] in ('PENDING','OPEN') for x in s['trades'].values()): print('STOP33_PAPER_FOLLOW_COMPLETE',str(out),flush=True); break
         time.sleep(30)
 if __name__=='__main__': main()
