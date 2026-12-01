@@ -200,6 +200,7 @@ def main():
         vr=evaluate(val,model.predict(val[:,14:]))
         tr=evaluate(test,model.predict(test[:,14:]))
         gates=dict(min_100_closed=tr["portfolio"]["closed"]>=100,positive_net=tr["portfolio"]["net_usdt"]>0,pf_above_one=(tr["portfolio"]["profit_factor"] or 0)>1,positive_top_rank_advantage=tr["paired_top_rank_delta_R"]>0)
+        gates={key:bool(value) for key,value in gates.items()}
         report=dict(version="meridian-v1-nonlinear-research",real_orders=False,execution_authorized=False,research_only=True,manifest=manifest,features=FEATURES,parameters=PARAMS,versions=dict(numpy=np.__version__,sklearn=sklearn.__version__),train_rows=len(train),validation=vr,test=tr,minimum_research_gates=gates,status="HISTORICAL_GATES_PASS_PROSPECTIVE_PENDING" if all(gates.values()) else "HISTORICAL_GATES_NOT_MET",limitations=["Archive data modeled with two-minute delay, actual original receipts unavailable. No live or private historical training records. Spot/futures taker imbalance is candle-volume proxy, not verified raw trade CVD or order book imbalance. No OI or actual funding; 0.1% notional funding stress per trade is an assumption. Fixed 12 liquid symbols, not entire market. One concurrent position; fixed 2R and max 4h time exit; no liquidation or full fill liquidity simulation. Unseen by this experiment does not prove universal out-of-sample profitability."])
         output.write_text(json.dumps(report,indent=2,allow_nan=False))
         print(json.dumps(report,allow_nan=False),flush=True)
