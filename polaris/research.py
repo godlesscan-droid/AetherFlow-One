@@ -29,6 +29,7 @@ UTC=dt.timezone.utc
 def ts(y,m,d=1):return int(dt.datetime(y,m,d,tzinfo=UTC).timestamp()*1000)
 START=ts(2023,1)
 END=ts(2026,11)
+ACCOUNT_START=ts(2024,1)
 MONTHS=tuple((y,m) for y in range(2023,2027) for m in range(1,13) if START<=ts(y,m)<END)
 def need(ok,msg):
     if not ok:raise ValueError(msg)
@@ -76,11 +77,40 @@ def archive(task):
                     key=t;value=(o,h,l,c)
                 need(key not in result,"duplicate "+url);result[key]=value
     need(bool(result),"empty "+url)
-    if k!="fundingRate":need(len(result)==(end-begin)//H,"incomplete hour "+url)
-    return s,k,result,{"symbol":s,"kind":k,"month":month,"rows":len(result),"sha256":checksum}
+    repairs=[]
+    if k!="fundingRate" and len(result)!=(end-begin)//H:
+        missing=set(range(begin,end,H))-result.keys()
+        # Exact OHLC reconstructed from a complete 12 x 5m archive. Never interpolate.
+        name5=f"{s}-5m-{month}.zip"
+        url5=f"{BASE}/{k}/{s}/5m/{name5}"
+        hash5=get(url5+".CHECKSUM",4096).decode("ascii").split()[0].lower()
+        raw5=get(url5,12_000_000)
+        need(hashlib.sha256(raw5).hexdigest()==hash5,"repair checksum")
+        blocks={}
+        with zipfile.ZipFile(io.BytesIO(raw5)) as z:
+            infos=z.infolist()
+            need(len(infos)==1 and infos[0].filename.endswith(".csv") and infos[0].file_size<30_000_000,"repair zip")
+            with z.open(infos[0]) as f:
+                for r in csv.reader(io.TextIOWrapper(f,encoding="utf-8")):
+                    if not r or r[0] in ("open_time","openTime"):continue
+                    t=int(r[0]);hour=t//H*H
+                    if hour not in missing:continue
+                    need(t%300000==0 and int(r[6])==t+299999,"repair timestamps")
+                    o,h,l,c=map(float,r[1:5])
+                    need(finite((o,h,l,c)) and 0<l<=min(o,c)<=max(o,c)<=h,"repair OHLC")
+                    b=blocks.setdefault(hour,{})
+                    need(t not in b,"repair duplicate");b[t]=(o,h,l,c)
+        for hour in sorted(missing):
+            b=blocks.get(hour,{})
+            need(set(b)==set(range(hour,hour+H,300000)),f"unrecoverable missing hour {s} {k} {hour}")
+            bb=[b[t] for t in sorted(b)]
+            result[hour]=(bb[0][0],max(x[1] for x in bb),min(x[2] for x in bb),bb[-1][3])
+        repairs.append({"source":"5m archive","sha256":hash5,"hours":sorted(missing)})
+        print("EXACT_5M_REPAIR",s,k,month,len(missing),flush=True)
+    return s,k,result,{"symbol":s,"kind":k,"month":month,"rows":len(result),"sha256":checksum,"repairs":repairs}
 def download():
     data={s:{k:{} for k in ("klines","markPriceKlines","fundingRate")} for s in SYMBOLS}
-    tasks=[(s,k,y,m) for s in SYMBOLS for y,m in MONTHS for k in data[s]]
+    tasks=[(s,k,y,m) for s in SYMBOLS for y,m in MONTHS for k in data[s] if k=="klines" or ts(y,m)>=ACCOUNT_START]
     manifest=[]
     with ThreadPoolExecutor(max_workers=12) as pool:
         for s,k,rows,info in pool.map(archive,tasks):
@@ -92,10 +122,11 @@ def download():
             if len(manifest)%72==0:print("ARCHIVES_VERIFIED",len(manifest),len(tasks),flush=True)
     for s,v in data.items():
         for k in ("klines","markPriceKlines"):
-            need(len(v[k])==(END-START)//H and all(t in v[k] for t in range(START,END,H)),s+" incomplete "+k)
+            begin=START if k=="klines" else ACCOUNT_START
+            need(len(v[k])==(END-begin)//H and all(t in v[k] for t in range(begin,END,H)),s+" incomplete "+k)
         rates=v["fundingRate"]
-        dates=sorted(t for t in rates if START<=t<END)
-        need(dates and dates[0]-START<=8*H and END-dates[-1]<=8*H,s+" funding edge gap")
+        dates=sorted(t for t in rates if ACCOUNT_START<=t<END)
+        need(dates and dates[0]-ACCOUNT_START<=8*H and END-dates[-1]<=8*H,s+" funding edge gap")
         for a,b in zip(dates,dates[1:]):
             need(0<b-a<=8*H and (b-a)//H in (rates[a][1],rates[b][1]),s+" funding cadence "+str((a,b)))
         v["fundingRate"]={t:rates[t] for t in dates}
