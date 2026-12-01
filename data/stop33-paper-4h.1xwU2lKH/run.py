@@ -1,0 +1,188 @@
+import os,sys,json,time,math,re,sqlite3,hashlib,fcntl,traceback
+from collections import Counter
+from pathlib import Path
+from urllib.request import urlopen,Request
+from urllib.parse import urlencode
+from urllib.error import HTTPError
+import numpy as np
+import polars as pl
+import matrix_research as m
+core=m.core; D=Path('data'); out=Path(sys.argv[1]); statefile=out/'state.json'
+assert json.load(open('config/paper.json'))['dry_run'] is True
+assert hashlib.sha256(Path('ops/six_portfolios.py').read_bytes()).hexdigest()=='9688b04e602c793be16fbe655bd143fe002abf4c3127d681822ac78fddb87387'
+assert hashlib.sha256(Path('ops/matrix_research.py').read_bytes()).hexdigest()=='5c2abfa9e21367fe43c48ac45a18256388a956f8834d87803d4030a06bd634e4'
+ANCHOR=[('BTC Lead-Lag','<',.5),('Volatility Jump','<',2.5),('Hurst Exponent','>=',.5),('Spot-Futures Basis','<',10.),('OKX Agent Momentum','>=',0.)]
+def num(x): return isinstance(x,(int,float)) and math.isfinite(x)
+def route(f):
+    a=f.get('Approach Acceleration'); v=f.get('Volume Exhaustion'); fail=num(a) and a<-.2; high=num(v) and v>=1
+    return ((1.25,2.3) if high else (.8,1.5)) if fail else ((1.2,1.7) if high else (1.,1.9))
+assert route({})==(1.,1.9) and route({'Approach Acceleration':-.3,'Volume Exhaustion':1})==(1.25,2.3)
+assert route({'Approach Acceleration':-.2,'Volume Exhaustion':1})==(1.2,1.7) and route({'Approach Acceleration':-.3})==(.8,1.5)
+def hurst_rs(x):
+    scales=[]; ratios=[]
+    for n in (8,16,32):
+        vals=[]
+        for a in x[-(len(x)//n)*n:].reshape(-1,n):
+            sd=float(np.std(a,ddof=1))
+            if sd<=1e-12: continue
+            rr=float(np.ptp(np.cumsum(a-a.mean())))/sd
+            if rr>0: vals.append(rr)
+        if len(vals)<2: return None
+        scales.append(n); ratios.append(float(np.mean(vals)))
+    h=float(np.polyfit(np.log(scales),np.log(ratios),1)[0]); return h if math.isfinite(h) else None
+def hist(sym,cut):
+    path=D/'rinng_history/binance'/sym/'5m.parquet'
+    schema=pl.read_parquet_schema(path); cols=['open_time','close','volume']+(['is_closed'] if 'is_closed' in schema else [])
+    df=pl.read_parquet(path,columns=cols)
+    if 'is_closed' in cols: df=df.filter(pl.col('is_closed')==True)
+    # Only rows that ended before the original signal cutoff.
+    a=sorted((core.ts(t),float(c),float(v)) for t,c,v in zip(df['open_time'],df['close'],df['volume']) if cut-97*300<=core.ts(t)<cut)
+    t=np.array([x[0] for x in a]); c=np.array([x[1] for x in a]); v=np.array([x[2] for x in a]); f={}
+    def ok(n): return len(t)>=n and np.array_equal(t[-n:],np.arange(cut-n*300,cut,300)) and np.isfinite(c[-n:]).all() and min(c[-n:])>0
+    if ok(1): f['close']=float(c[-1])
+    if ok(49): f['returns48']=np.diff(np.log(c[-49:]))
+    if ok(26):
+        rr=np.diff(np.log(c[-26:])); sd=np.std(rr[:-1],ddof=1)
+        if sd>1e-12: f['Volatility Jump']=max(0.,float((rr[-1]-rr[:-1].mean())/sd))
+        vv=v[-15:]
+        if np.isfinite(vv).all() and min(vv)>=0 and vv[:-3].mean()>0: f['Volume Exhaustion']=float(vv[-3:].mean()/vv[:-3].mean())
+    if ok(97):
+        h=hurst_rs(np.diff(np.log(c[-97:])))
+        if h is not None: f['Hurst Exponent']=h
+    return f
+def acceleration(sym,opened):
+    end=(opened-120)//60*60; ts=list(range(end-23*60,end+1,60)); points=core.load_bars([sym],ts[0],end+60).get(sym,{})
+    if not all(t in points for t in ts): return None
+    hh,ll,cc=[np.array([points[t][k] for t in ts],float) for k in ('h','l','c')]
+    tr=np.maximum.reduce([hh[1:]-ll[1:],abs(hh[1:]-cc[:-1]),abs(ll[1:]-cc[:-1])])/cc[:-1]; scale=float(np.mean(tr[:-6])); rr=-np.diff(np.log(cc))
+    return float((np.mean(rr[-3:])-np.mean(rr[-12:-3]))/scale) if scale>1e-12 else None
+spot_halted=False
+# Public market-data only. No authenticated or order endpoint.
+def basis(sym,cut,fut):
+    global spot_halted
+    if spot_halted or not re.fullmatch(r'[A-Z0-9]+-USDT-PERP',sym) or re.match(r'^\d{3,}',sym): return None
+    pair=sym.replace('-USDT-PERP','USDT'); t=cut-300
+    url='https://data-api.binance.vision/api/v3/klines?'+urlencode(dict(symbol=pair,interval='5m',startTime=t*1000,endTime=cut*1000-1,limit=1))
+    try:
+        with urlopen(Request(url,headers={'User-Agent':'AetherFlow-paper-research/1.0'}),timeout=5) as res: a=json.loads(res.read(100000))
+        if len(a)!=1 or int(a[0][0])!=t*1000 or int(a[0][6])!=cut*1000-1: return None
+        p=float(a[0][4]); return 10000*(fut/p-1) if num(p) and p>0 else None
+    except HTTPError as e:
+        if e.code in (403,418,429,451): spot_halted=True
+        return None
+    except Exception: return None
+def features(g):
+    f={}; errors=[]; opened=int(g['opened']); sym=g['symbol']
+    with sqlite3.connect((D/'paper-audit.sqlite').resolve().as_uri()+'?mode=ro',uri=True) as db:
+        row=db.execute('SELECT cutoff,published,payload FROM snapshots WHERE tag=?',(g['tag'],)).fetchone()
+    if not row: raise ValueError('snapshot_missing')
+    cut,pub,payload=row; cut=core.ts(cut); pub=core.ts(pub); p=json.loads(payload)
+    if not cut<=pub<=opened or p.get('symbol')!=sym or p.get('side')!='short': raise ValueError('snapshot_mismatch')
+    for vote in (p.get('okx') or {}).get('agents') or []:
+        if vote.get('id')=='momentum' and num(vote.get('score')): f['OKX Agent Momentum']=-vote['score']
+    try:
+        a=hist(sym,cut); b=hist('BTC-USDT-PERP',cut)
+        for k in ('Volatility Jump','Volume Exhaustion','Hurst Exponent'):
+            if num(a.get(k)): f[k]=a[k]
+        if 'returns48' in a and 'returns48' in b:
+            cr=a['returns48']; bt=b['returns48']; pairs=[]
+            for lag in (1,2,3):
+                x=bt[:45-lag]; y=cr[lag:45]
+                if np.std(x)>1e-12 and np.std(y)>1e-12: pairs.append((float(np.corrcoef(x,y)[0,1]),lag))
+            if pairs:
+                corr,lag=max(pairs); adverse=100*float(np.expm1(bt[-lag:].sum())); own=100*float(np.expm1(cr[-lag:].sum()))
+                f['BTC Lead-Lag']=max(0.,adverse-own) if corr>=.30 and adverse>0 else 0.
+        if num(a.get('close')):
+            z=basis(sym,cut,a['close'])
+            if num(z): f['Spot-Futures Basis']=z
+    except Exception as e: errors.append('5m:'+type(e).__name__)
+    try:
+        z=acceleration(sym,opened)
+        if num(z): f['Approach Acceleration']=z
+    except Exception as e: errors.append('1m:'+type(e).__name__)
+    return f,cut,pub,errors
+
+def save(s):
+    p=statefile.with_suffix('.tmp'); p.write_text(json.dumps(s,allow_nan=False)); p.replace(statefile)
+def report(s,window=False):
+    rows=list(s['trades'].values()); c=Counter(x['status'] for x in rows); closed=[x for x in rows if x['status'] in ('TP','SL')]; p=[x['pnl'] for x in closed]; loss=-sum(min(x,0) for x in p); gain=sum(max(x,0) for x in p)
+    strict=[x for x in rows if not x['missing']]; sc=Counter(x['status'] for x in strict)
+    assert all(x['side']=='short' for x in rows), 'NON_SHORT_TRADE'
+    r=dict(group='STOP33_SHORT_ONLY',window_snapshot=window,side='short',long_entries=0,entered=sum('opened' in x for x in rows),start=core.iso(s['start']),entry_end=core.iso(s['end']),now=core.iso(int(time.time())),counts=s['counts'],tp=c['TP'],stop=c['SL'],open=c['OPEN'],pending=c['PENDING'],ambiguous=c['AMBIGUOUS'],unknown=c['UNKNOWN'],ineligible=c['INELIGIBLE'],net=sum(p),net_stop_first=sum(x.get('pnl',0) for x in rows if x['status'] in ('TP','SL','AMBIGUOUS')),tp_rate=100*c['TP']/len(closed) if closed else None,pf=gain/loss if loss else None,all_feature_values_present_counts=dict(sc),all_feature_values_present_net=sum(x.get('pnl',0) for x in strict if x['status'] in ('TP','SL')),funding_included=False,portfolio_cap=False,real_orders=False,entry_price='NEXT_MINUTE_OPEN_PROXY',source='NEW_MATRIX_COMMON_GROUPS_ONLY',missing_policy='KEEP_BASELINE',basis_identity_verified=False,parquet_receipt_verified=False,release_ready=False)
+    p=out/'report.tmp'; p.write_text(json.dumps(r,indent=2)); p.replace(out/'report.json'); print('STOP33_PAPER',json.dumps(r),flush=True)
+    if window:
+        p=out/'four-hour-report.tmp'; p.write_text(json.dumps(r,indent=2)); p.replace(out/'four-hour-report.json'); print('STOP33_4H_WINDOW_COMPLETE',str(out/'four-hour-report.json'),flush=True)
+def count(s,k): s['counts'][k]=s['counts'].get(k,0)+1
+
+def main():
+    lock=open(D/'stop33-paper-4h.lock','a'); fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    if statefile.exists(): s=json.load(open(statefile))
+    else:
+        source=json.load(open(D/'matrix-research.json')); now=int(time.time())
+        assert source['cursor']>=now-900,('STALE_MATRIX_CURSOR',core.iso(source['cursor']))
+        assert source.get('groups'), 'NO_MATRIX_GROUPS'
+        # Probe DB before the clock starts. Existing trades are never imported.
+        core.load_bars(['BTC-USDT-PERP'],now//60*60-180,now//60*60-60)
+        now=int(time.time()); start=(now//60+1)*60
+        s=dict(start=start,end=start+14400,seen=[],used=[],trades={},counts={}); save(s)
+    print('STOP33_SHORT_ONLY_NO_REAL_ORDERS',flush=True)
+    print('STOP33_PAPER_STARTED',core.iso(s['start']),core.iso(s['end']),str(out),flush=True)
+    while True:
+        now=int(time.time()); mature=(now-135)//60*60+60
+        window_pending=not (out/'four-hour-report.json').exists()
+        if window_pending: mature=min(mature,s['end'])
+        # Resolve each planned entry and open trade from closed candles only.
+        for key,x in s['trades'].items():
+            assert x['side']=='short', 'NON_SHORT_TRADE'
+            if x['status'] not in ('PENDING','OPEN'): continue
+            t=x['next']; sym=x['symbol']; end=min(mature,t+3600)
+            if t>=end: continue
+            bars=core.load_bars([sym],t,end).get(sym,{})
+            for u in range(t,end,60):
+                b=bars.get(u)
+                if b is None:
+                    x['status']='UNKNOWN'; x['reason']='CANDLE_GAP'; count(s,'CANDLE_GAP'); break
+                if x['status']=='PENDING':
+                    assert x['side']=='short' and s['start']<=u<s['end']
+                    raw=b['o']; e=raw*(1-core.SLIP); lv,err=m.levels({'sign':-1},e,'HYBRID',x['context15'])
+                    if err: x.update(status='INELIGIBLE',reason=err); break
+                    k,rr=x['geometry']; d=(lv[0]-e)*k; stop=e+d; target=e-rr*d
+                    p=core.position(dict(sign=-1,stop=stop,target=target),raw,500.,u)
+                    if p is None or target<=0: x.update(status='INELIGIBLE',reason='RISK_REJECT'); break
+                    x.update(status='OPEN',position=p,entry=e,stop=stop,target=target,qty=p['qty'],opened=u,entry_difference_pct=100*(e/x['source_entry']-1)); s['used'].append(x['tag']); count(s,'ENTERED')
+                p=x['position']; res=core.exit_bar(p,b,'S0'); x['next']=u+60
+                if res:
+                    reason,price,amb=res; pnl=p['qty']*(-(price-p['entry'])-core.FEE*(price+p['entry']))
+                    x.update(status='AMBIGUOUS' if amb else reason,reason=reason,closed=u+60,exit=price,pnl=pnl); break
+            save(s)
+        if s['start']<=now<s['end']:
+            source=json.load(open(D/'matrix-research.json')); seen=set(s['seen']); used=set(s['used']); busy={x['symbol'] for x in s['trades'].values() if x['status'] in ('PENDING','OPEN','UNKNOWN')}; pending_tags={x['tag'] for x in s['trades'].values() if x['status'] in ('PENDING','OPEN','UNKNOWN')}
+            for key,g in sorted(source['groups'].items(),key=lambda kv:(kv[1]['opened'],kv[0])):
+                if time.time()>=s['end']: break
+                if key in seen or g['opened']<s['start'] or g['opened']>=s['end'] or g.get('admission_policy')!=m.INDEPENDENT_POLICY: continue
+                if g['side']!='short':
+                    s['seen'].append(key); seen.add(key); count(s,'NON_SHORT_IGNORED'); save(s); continue
+                s['seen'].append(key); seen.add(key); count(s,'NEW_SHORT_GROUP')
+                r=g['models'].get('F01-HYBRID',{})
+                # Entry metadata only; never use later TP/SL, pnl or status to choose.
+                if not num(g.get('chop')) or g['chop']>=61.8 or not num(r.get('qty')) or r['qty']<=0 or not num(r.get('stop')) or not g.get('context15'):
+                    count(s,'ORIGINAL_A_REJECT'); save(s); continue
+                if g['symbol'] in busy or g['tag'] in used or g['tag'] in pending_tags: count(s,'DUPLICATE_OR_BUSY'); save(s); continue
+                try: f,cut,pub,errs=features(g)
+                except Exception as e: count(s,'SNAPSHOT_OR_FEATURE_ERROR'); print('CANDIDATE_ERROR',key,str(e)[:180],flush=True); save(s); continue
+                missing=[k for k,_,_ in ANCHOR if not num(f.get(k))]+[k for k in ('Approach Acceleration','Volume Exhaustion') if not num(f.get(k))]
+                blocked=[k for k,op,z in ANCHOR if num(f.get(k)) and not (f[k]<z if op=='<' else f[k]>=z)]
+                now2=int(time.time()); due=(now2//60+1)*60
+                assert g['side']=='short'
+                evidence=dict(key=key,side='short',symbol=g['symbol'],tag=g['tag'],source_opened=g['opened'],source_entry=g['entry'],cut=cut,published=pub,observed=now2,features=f,missing=missing,blocked=blocked,errors=errs,geometry=route(f),scheduled_entry=due)
+                with (out/'candidate-evidence.jsonl').open('a') as fp: fp.write(json.dumps(evidence,allow_nan=False)+'\n')
+                if blocked: count(s,'FILTER_BLOCK'); save(s); continue
+                if due>=s['end']: count(s,'ENTRY_WINDOW_ENDED'); save(s); continue
+                s['trades'][key]=dict(evidence,status='PENDING',next=due,context15=g['context15']); busy.add(g['symbol']); pending_tags.add(g['tag']); count(s,'SCHEDULED'); save(s)
+        save(s)
+        if window_pending and mature>=s['end'] and all(x['status'] not in ('PENDING','OPEN') or x['next']>=s['end'] for x in s['trades'].values()):
+            report(s,window=True)
+        else: report(s)
+        if (out/'four-hour-report.json').exists() and now>=s['end'] and not any(x['status'] in ('PENDING','OPEN') for x in s['trades'].values()): print('STOP33_PAPER_FOLLOW_COMPLETE',str(out),flush=True); break
+        time.sleep(30)
+if __name__=='__main__': main()
