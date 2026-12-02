@@ -16,12 +16,7 @@ def is_stable_symbol(symbol):
     return False
 
 
-def ema(values, period):
-    result = [sum(values[:period]) / period]
-    step = 2 / (period + 1)
-    for value in values[period:]:
-        result.append(result[-1] + step * (value - result[-1]))
-    return result
+LONG_SETUP_VERSION = 'rsi-recovery-btc24h-v2'
 
 
 def rsi14(closes):
@@ -34,27 +29,27 @@ def rsi14(closes):
     return 100 * gain / (gain + loss) if gain + loss else 50.0
 
 
-def long_setup(history):
+def long_setup(history, btc_return_24h):
     """Classify 100 consecutive, completed 15-minute candles in time order."""
     if len(history) != 100:
         raise ValueError('LONG_HISTORY_LENGTH')
     closes = [bar['c'] for bar in history]
-    fast = ema(closes, 20)
-    slow = ema(closes, 50)
     previous, current = history[-2:]
-    momentum = rsi14(closes)
+    previous_rsi, momentum = rsi14(closes[:-1]), rsi14(closes)
     average_volume = sum(bar['v'] for bar in history[-13:-1]) / 12
     relative_volume = current['v'] / average_volume if average_volume > 0 else 0.0
+    width = current['h'] - current['l']
+    close_strength = (current['c'] - current['l']) / width if width > 0 else 0.0
     checks = {
-        'LONG_EMA_TREND': fast[-1] > slow[-1],
-        'LONG_PULLBACK': previous['l'] <= fast[-2],
-        'LONG_RECOVERY': current['c'] > max(fast[-1], previous['h'], current['o']),
-        'LONG_RSI': 52 <= momentum <= 68,
-        'LONG_RELATIVE_VOLUME': relative_volume >= 1.15,
+        'LONG_BTC_REGIME': btc_return_24h > 0,
+        'LONG_RSI_RECOVERY': previous_rsi < 40 <= momentum <= 58,
+        'LONG_PRICE_RECOVERY': current['c'] > max(current['o'], previous['h']),
+        'LONG_CLOSE_STRENGTH': close_strength >= .65,
+        'LONG_RELATIVE_VOLUME': relative_volume >= .85,
     }
     values = {
-        'EMA20': fast[-1], 'EMA50': slow[-1], 'RSI14': momentum,
-        'Relative Volume 15m': relative_volume, 'Previous Low': previous['l'],
-        'Previous High': previous['h'], 'Previous EMA20': fast[-2], 'Signal Close': current['c'],
+        'RSI14': momentum, 'Previous RSI14': previous_rsi, 'BTC Return 24h': btc_return_24h,
+        'Relative Volume 15m': relative_volume, 'Close Strength': close_strength,
+        'Previous High': previous['h'], 'Signal Close': current['c'],
     }
     return values, [name for name, passed in checks.items() if not passed]

@@ -1,6 +1,7 @@
 import argparse
 import os,sys,json,time,math,re,sqlite3,hashlib,fcntl,traceback
 from collections import Counter
+from functools import lru_cache
 from pathlib import Path
 from urllib.request import urlopen,Request
 from urllib.parse import urlencode
@@ -8,7 +9,7 @@ from urllib.error import HTTPError
 import numpy as np
 import polars as pl
 import matrix_research as m
-from stop33_long import is_stable_symbol, long_setup
+from stop33_long import LONG_SETUP_VERSION, is_stable_symbol, long_setup
 core=m.core; D=Path('data')
 assert json.load(open('config/paper.json'))['dry_run'] is True
 assert hashlib.sha256(Path('ops/six_portfolios.py').read_bytes()).hexdigest()=='9688b04e602c793be16fbe655bd143fe002abf4c3127d681822ac78fddb87387'
@@ -123,15 +124,37 @@ def features(g):
     except Exception as e: errors.append('1m:'+type(e).__name__)
     return f,cut,pub,errors
 
+def closed_five_minute_history(symbol, columns):
+    path = D / 'rinng_history' / 'binance' / symbol / '5m.parquet'
+    has_closed = 'is_closed' in pl.read_parquet_schema(path)
+    frame = pl.read_parquet(path, columns=columns + (['is_closed'] if has_closed else []))
+    return frame.filter(pl.col('is_closed') == True) if has_closed else frame
+
+
+@lru_cache(maxsize=4)
+def btc_return_24h(cut):
+    end = cut - 300
+    start = end - 86400
+    prices = {}
+    frame = closed_five_minute_history('BTC-USDT-PERP', ['open_time', 'close'])
+    for item in frame.iter_rows(named=True):
+        timestamp = core.ts(item['open_time'])
+        if timestamp not in (start, end):
+            continue
+        price = float(item['close'])
+        if timestamp in prices or not math.isfinite(price) or price <= 0:
+            raise ValueError('LONG_INVALID_BTC_CANDLE')
+        prices[timestamp] = price
+    if len(prices) != 2:
+        raise ValueError('LONG_MISSING_BTC_CANDLE')
+    return prices[end] / prices[start] - 1
+
+
 def long_market_features(symbol, opened):
     cut = opened // 900 * 900
     start = cut - 100 * 900
-    path = D / 'rinng_history' / 'binance' / symbol / '5m.parquet'
     columns = ['open_time', 'open', 'high', 'low', 'close', 'volume']
-    has_closed = 'is_closed' in pl.read_parquet_schema(path)
-    frame = pl.read_parquet(path, columns=columns + (['is_closed'] if has_closed else []))
-    if has_closed:
-        frame = frame.filter(pl.col('is_closed') == True)
+    frame = closed_five_minute_history(symbol, columns)
     points = {}
     for item in frame.iter_rows(named=True):
         timestamp = core.ts(item['open_time'])
@@ -152,7 +175,7 @@ def long_market_features(symbol, opened):
         history.append(dict(o=first['o'], h=max(first['h'], middle['h'], last['h']),
                             l=min(first['l'], middle['l'], last['l']), c=last['c'],
                             v=first['v'] + middle['v'] + last['v']))
-    values, blocked = long_setup(history)
+    values, blocked = long_setup(history, btc_return_24h(cut))
     recent = bars[-15:]
     def tr(previous, current):
         return max(current['h'] - current['l'],
@@ -196,6 +219,7 @@ def report(s,out,window=False):
     r=dict(group='STOP33_SHORT_ONLY',window_snapshot=window,side='short',long_entries=0,entered=sum('opened' in x for x in rows),start=core.iso(s['start']),entry_end=core.iso(s['end']),now=core.iso(int(time.time())),counts=s['counts'],tp=c['TP'],stop=c['SL'],open=c['OPEN'],pending=c['PENDING'],ambiguous=c['AMBIGUOUS'],unknown=c['UNKNOWN'],ineligible=c['INELIGIBLE'],max_entry_chase_pct=s.get('max_entry_chase_pct'),net=sum(p),net_stop_first=sum(x.get('pnl',0) for x in rows if x['status'] in ('TP','SL','AMBIGUOUS')),tp_rate=100*c['TP']/len(closed) if closed else None,pf=gain/loss if loss else None,all_feature_values_present_counts=dict(sc),all_feature_values_present_net=sum(x.get('pnl',0) for x in strict if x['status'] in ('TP','SL')),funding_included=False,portfolio_cap=False,real_orders=False,entry_price='NEXT_MINUTE_OPEN_PROXY',source='NEW_MATRIX_COMMON_GROUPS_ONLY',missing_policy='KEEP_BASELINE',basis_identity_verified=False,parquet_receipt_verified=False,release_ready=False)
     if s.get('enable_long'):
         r.update(group='STOP33_LONG_SHORT', side='both', stablecoins_excluded=True,
+                 long_setup_version=s['long_setup_version'],
                  long_entries=sum(x['side']=='long' and 'opened' in x for x in rows),
                  short_entries=sum(x['side']=='short' and 'opened' in x for x in rows),
                  by_side={side:dict(Counter(x['status'] for x in rows if x['side']==side))
@@ -222,8 +246,12 @@ def main():
     lock=open(D/'stop33-paper-4h.lock','a'); fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
     if statefile.exists():
         s=json.load(open(statefile))
-        if s.get('max_entry_chase_pct') != max_chase or s.get('enable_long',False) != args.enable_long:
-            parser.error('Use the existing direction mode and chase threshold when resuming, or choose a new output directory')
+        if (
+            s.get('max_entry_chase_pct') != max_chase
+            or s.get('enable_long', False) != args.enable_long
+            or (args.enable_long and s.get('long_setup_version') != LONG_SETUP_VERSION)
+        ):
+            parser.error('Use the existing direction mode, LONG rule version and chase threshold when resuming, or choose a new output directory')
     else:
         source=json.load(open(D/'matrix-research.json')); now=int(time.time())
         assert source['cursor']>=now-900,('STALE_MATRIX_CURSOR',core.iso(source['cursor']))
@@ -231,7 +259,8 @@ def main():
         # Probe DB before the clock starts. Existing trades are never imported.
         core.load_bars(['BTC-USDT-PERP'],now//60*60-180,now//60*60-60)
         now=int(time.time()); start=(now//60+1)*60
-        s=dict(start=start,end=start+14400,seen=[],used=[],trades={},counts={},max_entry_chase_pct=max_chase,enable_long=args.enable_long); save(s,statefile)
+        s=dict(start=start,end=start+14400,seen=[],used=[],trades={},counts={},max_entry_chase_pct=max_chase,enable_long=args.enable_long,
+               long_setup_version=LONG_SETUP_VERSION if args.enable_long else None); save(s,statefile)
     print('STOP33_LONG_SHORT_NO_REAL_ORDERS' if args.enable_long else 'STOP33_SHORT_ONLY_NO_REAL_ORDERS',flush=True)
     print('STOP33_PAPER_STARTED',core.iso(s['start']),core.iso(s['end']),str(out),flush=True)
     while True:
