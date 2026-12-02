@@ -11,6 +11,14 @@ Runtime root previously /opt/aetherflow-one. External RINNG, Cryptofeed/Cryptost
 - Cryptostore: https://github.com/bmoscon/cryptostore.git @ f018d50687d9813c021e651dae60e5f90b9bdb28 (collector Python 3.15.2)
 - Original installation NumPy 2.5.5, Polars 2.2.0. Current Oracle revisions and local source changes remain to be verified; do not treat these initial pins as proof of exact runtime parity.
 
+## Shared market data and directional candidates
+
+Use one Cryptostore collector and the shared PostgreSQL candle store. The scanner uses the Binance catalogue as its primary universe and considers every USDT perpetual in that catalogue. OKX is scanned for matching Binance contracts. A contract also listed on OKX requires the same direction there. Missing or conflicting OKX analysis blocks that candidate. Binance-only contracts may qualify from Binance data when both listings are verified.
+
+The scan snapshot publishes separate SHORT and LONG candidate lists with confirmation metadata. Matrix reads the common candle store and publishes separate direction indexes in one atomic state file. In the independent admission cohort the same contract can have a candidate in each direction while duplicate positions in the same direction remain blocked. The engines verify the candidate direction against the indexed lane.
+
+The current scanner and collector use USDT perpetual contract identifiers. USDC-margined and COIN-M contracts require additional catalogue mapping and collection support.
+
 ## Direction-specific paper engines
 
 Run the engines from the runtime root with a separate output directory for each.

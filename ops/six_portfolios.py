@@ -168,6 +168,20 @@ def chop14(symbol,cut):
     except Exception:
         return None
 
+def scan_candidates(report):
+    lanes = report.get("candidates_by_side")
+    if lanes is None:
+        yield from report.get("direction_agreement", [])
+        return
+    if not isinstance(lanes, dict):
+        return
+    for side in ("short", "long"):
+        records = lanes.get(side, [])
+        if isinstance(records, list):
+            yield from (row for row in records
+                        if isinstance(row, dict) and row.get("lean") == side)
+
+
 def ingest(s,now):
     r=json.loads((DATA/"rinng-scan.json").read_text())
 
@@ -185,7 +199,7 @@ def ingest(s,now):
         return
 
     plans={}
-    for a in r.get("direction_agreement",[]):
+    for a in scan_candidates(r):
         symbol=a["symbol"]
         side=a["lean"]
 
@@ -232,6 +246,8 @@ def ingest(s,now):
             "target":target,
             "start":((published+299)//300)*300,
             "expires":min(published+1200,cut+1800),
+            "confirmation_mode":a.get("confirmation_mode"),
+            "confirming_venues":a.get("confirming_venues",[]),
             "seen":now,
             "chop":chop14(symbol,cut)
         }

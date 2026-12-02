@@ -12,8 +12,8 @@ import matrix_research as m
 from stop33_long import LONG_SETUP_VERSION, is_stable_symbol, long_setup
 core=m.core; D=Path('data')
 assert json.load(open('config/paper.json'))['dry_run'] is True
-assert hashlib.sha256(Path('ops/six_portfolios.py').read_bytes()).hexdigest()=='9688b04e602c793be16fbe655bd143fe002abf4c3127d681822ac78fddb87387'
-assert hashlib.sha256(Path('ops/matrix_research.py').read_bytes()).hexdigest()=='5c2abfa9e21367fe43c48ac45a18256388a956f8834d87803d4030a06bd634e4'
+assert hashlib.sha256(Path('ops/six_portfolios.py').read_bytes()).hexdigest()=='ea4229fe2c78d58f2c851bd3955a9ebb092a0b68128de46bd14602f1bbef0dec'
+assert hashlib.sha256(Path('ops/matrix_research.py').read_bytes()).hexdigest()=='2b5eafde3cb283ec9e9e655bd45890fc2bd9a068837b280423c644ed875c6c87'
 ANCHOR=[('BTC Lead-Lag','<',.5),('Volatility Jump','<',2.5),('Hurst Exponent','>=',.5),('Spot-Futures Basis','<',10.),('OKX Agent Momentum','>=',0.)]
 def num(x): return isinstance(x,(int,float)) and math.isfinite(x)
 def route(f):
@@ -237,8 +237,17 @@ def validate_trade_direction(trade, side):
 
 
 def direction_groups(source, side):
-    return ((key, group) for key, group in source['groups'].items()
-            if isinstance(group, dict) and group.get('side') == side)
+    groups = source['groups']
+    lanes = source.get('group_keys_by_side')
+    if lanes is None:
+        records = groups.items()
+    else:
+        keys = lanes.get(side) if isinstance(lanes, dict) else None
+        if not isinstance(keys, list):
+            return
+        records = ((key, groups.get(key)) for key in keys if isinstance(key, str))
+    yield from ((key, group) for key, group in records
+                if isinstance(group, dict) and group.get('side') == side)
 
 
 def main(side='short'):
@@ -291,7 +300,8 @@ def run_engine(side, out, max_chase, exclude_stablecoins, parser):
             parser.error('The output directory contains previous results without a state file')
         source=json.load(open(D/'matrix-research.json')); now=int(time.time())
         assert source['cursor']>=now-900,('STALE_MATRIX_CURSOR',core.iso(source['cursor']))
-        assert source.get('groups'), 'NO_MATRIX_GROUPS'
+        if not isinstance(source.get('groups'), dict):
+            parser.error('Invalid Matrix groups snapshot')
         # Probe DB before the clock starts. Existing trades are never imported.
         core.load_bars(['BTC-USDT-PERP'],now//60*60-180,now//60*60-60)
         now=int(time.time()); start=(now//60+1)*60
@@ -374,6 +384,8 @@ def run_engine(side, out, max_chase, exclude_stablecoins, parser):
                 missing=[name for name in required if not num(f.get(name))]
                 now2=int(time.time()); due=(now2//60+1)*60
                 evidence=dict(key=key,side=side,symbol=g['symbol'],tag=g['tag'],source_opened=g['opened'],source_entry=g['entry'],cut=cut,published=pub,observed=now2,features=f,missing=missing,blocked=blocked,errors=errs,geometry=route(f),scheduled_entry=due)
+                evidence['confirmation_mode']=g.get('confirmation_mode')
+                evidence['confirming_venues']=g.get('confirming_venues',[])
                 with (out/'candidate-evidence.jsonl').open('a') as fp: fp.write(json.dumps(evidence,allow_nan=False)+'\n')
                 if blocked: count(s,'FILTER_BLOCK'); save(s,statefile); continue
                 if due>=s['end']: count(s,'ENTRY_WINDOW_ENDED'); save(s,statefile); continue

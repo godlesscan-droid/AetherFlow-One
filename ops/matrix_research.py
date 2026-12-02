@@ -31,7 +31,17 @@ def new_state(start):
 def count(s,k,n=1):
     s['counts'][k]=s['counts'].get(k,0)+n
 
+def group_keys_by_side(groups):
+    lanes = {'short': [], 'long': []}
+    for key, group in groups.items():
+        side = group.get('side')
+        if side in lanes:
+            lanes[side].append(key)
+    return lanes
+
+
 def save(s):
+    s['group_keys_by_side'] = group_keys_by_side(s['groups'])
     tmp=STATE.with_suffix('.tmp')
     tmp.write_text(json.dumps(s,allow_nan=False,separators=(',',':')))
     tmp.replace(STATE)
@@ -105,6 +115,8 @@ def open_group_legacy(s,c,raw,t,warm_points):
         elif m=='S4' and not warm(pos,t,warm_points): r.update(status='UNKNOWN',reason='ATR_WARMUP_MISSING')
         else: r.update(status='OPEN',position=pos,mfe=0.,mae=0.,exit_candle_partial=False)
         g['models'][key]=r
+    g['confirmation_mode']=c.get('confirmation_mode')
+    g['confirming_venues']=c.get('confirming_venues',[])
     s['groups'][c['opportunity']]=g
     s['used'][c['tag']]=c['expires']
     count(s,'ADMITTED'); return g
@@ -171,6 +183,8 @@ def open_group(s,c,raw,t,warm_points):
                 if i&BITS['CHANDELIER']: q.update(copy.deepcopy(warm_template))
                 r.update(status='OPEN',position=q,mfe=0.,mae=0.,exit_candle_partial=False)
             g['models'][key]=r
+    g['confirmation_mode']=c.get('confirmation_mode')
+    g['confirming_venues']=c.get('confirming_venues',[])
     s['groups'][c['opportunity']]=g
     if separate and not any(r['status']=='OPEN' for r in g['models'].values()):
         count(s,'ALL_MODELS_NO_ENTRY'); return g
@@ -251,32 +265,35 @@ def cycle(s,t):
     s['pending']=[p for p in s['pending'] if p['due']>t]
     plans=[p for p in s['plans'].values() if p['seen']<=end+60 and p['start']<end and end+60<min(p['expires'],p.get('superseded',10**20))] if end%300==0 else []
     active=[g for g in s['groups'].values() if any(r['status']=='OPEN' or r.get('follow',{}).get('status')=='PENDING' for r in g['models'].values())]
-    busy={g['symbol'] for g in active if any(r['status']=='OPEN' for r in g['models'].values())}
+    separate = independent(s, t)
+    def position_key(candidate):
+        return (candidate['symbol'], candidate['side']) if separate else candidate['symbol']
+    busy={position_key(g) for g in active if any(r['status']=='OPEN' for r in g['models'].values())}
     symbols={p['symbol'] for p in due+plans}|{g['symbol'] for g in active}
     start=min([t-60]+[p['start'] for p in plans])
     market=core.load_bars(symbols,start,end)
     eligible=[]
     for c in sorted(due,key=lambda p:(p['symbol'],p['tag'])):
         if c['tag'] in s['used']: continue
-        if c['symbol'] in busy:
+        if position_key(c) in busy:
             count(s,'DUPLICATE_ACTIVE_SYMBOL'); continue
         b=market.get(c['symbol'],{}).get(t)
         if b is None: count(s,'ENTRY_DATA_GAP'); continue
-        if not independent(s,t) and core.position(c,b['o'],500.,t) is None:
+        if not separate and core.position(c,b['o'],500.,t) is None:
             count(s,'RISK_REJECT'); continue
         eligible.append((c,b['o']))
-        if not independent(s,t): busy.add(c['symbol'])
+        if not separate: busy.add(position_key(c))
     warm_symbols={c['symbol'] for c,raw in eligible if t>=s.get('v3_from',10**20) or core.filter_reason('S4',c,raw,{'cooldowns':{}},t) is None}
     warm_data=core.load_bars(warm_symbols,t-7260,t-60) if warm_symbols else {}
     for c,raw in eligible:
-        if independent(s,t):
+        if separate:
             if c['tag'] in s['used'] or c['opportunity'] in s['groups']: continue
-            if c['symbol'] in busy:
+            if position_key(c) in busy:
                 count(s,'DUPLICATE_ACTIVE_SYMBOL'); continue
         g=open_group(s,c,raw,t,warm_data.get(c['symbol'],{}))
         if g:
             active.append(g)
-            if independent(s,t) and any(r['status']=='OPEN' for r in g['models'].values()): busy.add(c['symbol'])
+            if separate and any(r['status']=='OPEN' for r in g['models'].values()): busy.add(position_key(c))
     for g in active:
         b=market.get(g['symbol'],{}).get(t)
         for m,r in g['models'].items():

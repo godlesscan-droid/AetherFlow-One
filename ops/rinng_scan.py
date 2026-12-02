@@ -409,6 +409,46 @@ def complete(f,end,step,n):
             zip(t["open_time"][:-1],t["open_time"][1:]))
     )
 
+def confirmed_candidates(binance, okx, okx_bases, catalogs_verified):
+    """Select only Binance candidates, with OKX confirmation where listed."""
+    by_side = {'short': [], 'long': []}
+    excluded = {}
+    if not catalogs_verified:
+        return [], by_side, excluded
+
+    candidates = []
+    suffix = '-USDT-PERP'
+    for symbol, snapshot in binance.items():
+        if not symbol.endswith(suffix):
+            continue
+        side = snapshot['verdict']['lean']
+        if side not in by_side:
+            continue
+        base = symbol.removesuffix(suffix)
+        venues = ['binance']
+        if base in okx_bases:
+            confirmation = okx.get(symbol)
+            if confirmation is None:
+                excluded[symbol] = 'okx_data_missing'
+                continue
+            if confirmation['verdict']['lean'] != side:
+                excluded[symbol] = 'okx_direction_mismatch'
+                continue
+            venues.append('okx')
+
+        candidate = {
+            'symbol': symbol,
+            'lean': side,
+            'confirming_venues': venues,
+            'confirmation_count': len(venues),
+            'primary_venue': 'binance',
+            'confirmation_mode': 'dual' if len(venues) == 2 else 'binance_only',
+        }
+        candidates.append(candidate)
+        by_side[side].append(candidate)
+    return candidates, by_side, excluded
+
+
 def scan(ex,mapping,bases,funding):
     api = Binance() if ex=="binance" else Okx()
     out,rejected,errors = {},{},[]
@@ -706,41 +746,10 @@ shared=sorted(
     if len(a)>=2
 )
 
-market_agree=[]
-
-if catalogs_known:
-    for symbol,b in venues["binance"]["analyzed"].items():
-        side=b["verdict"]["lean"]
-
-        if side not in ("long","short"):
-            continue
-
-        base=symbol.removesuffix("-USDT-PERP")
-        confirming=["binance"]
-
-        if base in mappings["okx"]:
-            k=venues["okx"]["analyzed"].get(symbol)
-
-            if not k:
-                continue
-
-            if k["verdict"]["lean"]!=side:
-                continue
-
-            confirming.append("okx")
-
-        market_agree.append({
-            "symbol":symbol,
-            "lean":side,
-            "confirming_venues":confirming,
-            "confirmation_count":len(confirming),
-            "primary_venue":"binance",
-            "confirmation_mode":
-                "dual" if len(confirming)==2
-                else "binance_only"
-        })
-
-agree=market_agree
+agree, candidates_by_side, confirmation_exclusions = confirmed_candidates(
+    venues['binance']['analyzed'], venues['okx']['analyzed'], okx_common, catalogs_known,
+)
+market_agree = agree
 
 print("BINANCE_ONLY_SIGNALS",sum(
     x["confirmation_count"]==1 for x in agree
@@ -752,6 +761,7 @@ print("DUAL_CONFIRMED_SIGNALS",sum(
 
 report={
     "universe_policy":"binance_primary",
+    "instrument_scope":"USDT_PERPETUAL",
     "binance_universe":len(common),
     "okx_confirmation_pool":len(okx_common),
 
@@ -761,6 +771,9 @@ report={
     "common_active":len(common),
     "dual_analyzed":len(shared),
     "direction_agreement":agree,
+    "candidates_by_side":candidates_by_side,
+    "candidate_counts_by_side":{side:len(rows) for side,rows in candidates_by_side.items()},
+    "confirmation_exclusions":confirmation_exclusions,
     "venues":venues,
     "common_symbols":common,
     "catalogs_verified":catalogs_known,
@@ -805,6 +818,9 @@ if (
     previous.get("cutoff")==report["cutoff"]
     and previous.get("universe_policy")=="binance_primary"
     and previous.get("direction_agreement")==report["direction_agreement"]
+    and previous.get("instrument_scope")==report["instrument_scope"]
+    and previous.get("candidates_by_side")==report["candidates_by_side"]
+    and previous.get("confirmation_exclusions")==report["confirmation_exclusions"]
     and not any(v.get("errors") for v in venues.values())
     and previous.get("catalogs_verified")==catalogs_known
     and previous.get("common_symbols")==common
@@ -826,4 +842,5 @@ print("SCAN_COMPLETE",
       "common",len(common),
       "dual_analyzed",len(shared),
       "direction_agreement",len(agree),
+      "candidates_by_side",report["candidate_counts_by_side"],
       "duration",report["duration_s"],flush=True)
