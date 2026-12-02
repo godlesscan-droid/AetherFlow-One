@@ -90,7 +90,7 @@ def load_candles(path):
     return {(v,s):g.set_index('time').sort_index()[OHLCV+['taker_buy_volume']] for (v,s),g in d.groupby(['venue','symbol'])}
 
 def run(candles,catalog,short,start,end):
-    data=load_candles(candles); cat=pd.read_csv(catalog); cat.asof=pd.to_datetime(cat.asof,utc=True)
+    data=load_candles(candles); cat=pd.read_csv(catalog); cat['asof']=pd.to_datetime(cat['asof'],utc=True)
     for k in ['verified','okx_listed']: cat[k]=cat[k].map(parse_bool)
     if cat.duplicated(['symbol','asof']).any(): raise ValueError('Duplicate catalog row')
     sh=pd.read_csv(short); sh.minute=pd.to_datetime(sh.minute,utc=True); sh.eligible=sh.eligible.map(parse_bool)
@@ -106,8 +106,8 @@ def run(candles,catalog,short,start,end):
             if t>=end or (busy is not None and t<=busy): continue
             if not long_gate(q.loc[:t],h.loc[:t],bq.loc[:t],bh.loc[:t]): continue
             row=dict(symbol=s,signal_utc=t,entry_utc=t,status='')
-            c=cs[cs.asof.le(t)]
-            if c.empty or not c.iloc[-1].verified or t-c.iloc[-1].asof>pd.Timedelta(days=1): row['status']='UNKNOWN_CATALOG'
+            c=cs[cs['asof'].le(t)]
+            if c.empty or not c.iloc[-1].verified or t-c.iloc[-1]['asof']>pd.Timedelta(days=1): row['status']='UNKNOWN_CATALOG'
             elif c.iloc[-1].okx_listed:
                 other=frames.get(('okx',s))
                 if other is None or t not in other[0].index or other[0].loc[t,OHLCV].isna().any() or len(other[1].loc[:t])<100 or other[1].loc[:t].iloc[-100:][OHLCV].isna().any().any(): row['status']='UNKNOWN_OKX'
