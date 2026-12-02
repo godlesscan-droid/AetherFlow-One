@@ -1,0 +1,80 @@
+name: STOP33 reconstructed combined 100-close research
+on:
+  push:
+    branches: [stop33-long-v3-research]
+    paths:
+      - '.github/workflows/stop33-reconstructed-combined.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: stop33-reconstructed-combined
+  cancel-in-progress: false
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: research/long_v3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install archived upstream dependency and research libraries
+        run: |
+          pip install pandas==2.2.3 requests==2.32.5 pyarrow numpy==2.5.5 polars==2.2.0 'rinng @ git+https://github.com/RinNguyens/rinng.git@8bc61086531a224a5e08a1c61783fdfa2d2161b6'
+      - name: Test both direction rules and strict data gate
+        run: |
+          python -m py_compile reconstructed_combined_replay.py summarize_reconstructed.py
+          python -m unittest -v test_stop33_long_v3 test_reconstructed_combined
+  replay:
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [0,1,2,3,4,5,6,7]
+    defaults:
+      run:
+        working-directory: research/long_v3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install offline-replay dependencies
+        run: |
+          pip install pandas==2.2.3 requests==2.32.5 pyarrow numpy==2.5.5 polars==2.2.0 'rinng @ git+https://github.com/RinNguyens/rinng.git@8bc61086531a224a5e08a1c61783fdfa2d2161b6'
+      - name: Run chronological historical shard
+        run: python reconstructed_combined_replay.py --shard ${{ matrix.shard }} --shards 8 --out output
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reconstructed-shard-${{ matrix.shard }}
+          path: research/long_v3/output/
+          if-no-files-found: warn
+          retention-days: 3
+  summarize:
+    if: always()
+    needs: [validate,replay]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: reconstructed-shard-*
+          path: shard-results
+      - name: Aggregate verified closures and coverage
+        run: python3 research/long_v3/summarize_reconstructed.py shard-results --shards 8 --out research-output
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reconstructed-combined-result
+          path: research-output/
+          retention-days: 3
