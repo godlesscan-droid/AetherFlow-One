@@ -3,7 +3,7 @@ Public archival candles and historical ticker updates only. A reconstructed
 clock and upstream RINNG are NOT proof of the deleted Oracle runtime.
 Strict original-runtime result remains unverified. No missing-data TP/SL.
 """
-import argparse, ast, csv, datetime as dt, gzip, hashlib, io, json, math, re, sqlite3, sys, tempfile, time, zipfile
+import argparse, ast, csv, datetime as dt, gzip, hashlib, io, json, math, re, sqlite3, sys, tempfile, time, zipfile, shutil
 from pathlib import Path
 from collections import Counter
 import numpy as np
@@ -191,7 +191,7 @@ def arbitrate(candidates,unknown,bars,g,s):
     for c in sorted(candidates,key=lambda x:(x['due'],x['side'],x['id'])):
         t=c['due'];side=c['side'];opp='SHORT' if side=='LONG' else 'LONG'
         if c['id'] in veto:continue
-        if t>=c['expires'] or t>=sec(END):continue
+        if t>=c['expires'] or not sec(START)<=t<sec(END):continue
         if t not in bars:REASONS['unknown_entry']+=1;continue
         lv=getlv(c,t)
         if lv is None:REASONS['entry_geometry_reject_'+side]+=1;continue
@@ -301,13 +301,19 @@ def main():
             # Provider metadata dates are coverage evidence, not the original exchange catalog.
             # Only a positive same-contract OKX match can be used as a dual confirmation.
             listed=s[:-4]+'-USDT-SWAP' in ocat
+            if not listed:
+                audit.append(dict(symbol=s,status='UNKNOWN_OKX_ABSENCE',okx_metadata_match=False));continue
             try:
                 result=work(s,listed,b5,bh,bq,bhr,temp,g)
                 rows.extend(result);audit.append(dict(symbol=s,status='SCANNED_RECONSTRUCTED',okx_metadata_match=listed,rows=len(result)))
             except Exception as e:
                 audit.append(dict(symbol=s,status='DATA_INCOMPLETE',okx_metadata_match=listed,error=str(e)[:250]))
+            if s!='BTCUSDT':
+                shutil.rmtree(temp/'rinng_history'/'binance'/(s[:-4]+'-USDT-PERP'),ignore_errors=True)
             (a.out/'trades.json').write_text(json.dumps(rows,indent=2))
             (a.out/'audit.json').write_text(json.dumps(audit,indent=2))
-    result=dict(shard=a.shard,universe_count=len(universe),shard_count=len(shard),scanned=sum(r['status']=='SCANNED_RECONSTRUCTED' for r in audit),data_incomplete=sum(r['status']!='SCANNED_RECONSTRUCTED' for r in audit),reasons=dict(REASONS),strict_original_verified=False,provider_catalog_only=True,clock_reconstructed=True,entry_start=START.isoformat(),entry_end=END.isoformat(),exit_tail=TAIL.isoformat())
+    (a.out/'trades.json').write_text(json.dumps(rows,indent=2))
+    (a.out/'audit.json').write_text(json.dumps(audit,indent=2))
+    result=dict(shard=a.shard,universe_digest=hashlib.sha256('\n'.join(universe).encode()).hexdigest(),universe_count=len(universe),shard_count=len(shard),scanned=sum(r['status']=='SCANNED_RECONSTRUCTED' for r in audit),data_incomplete=sum(r['status']!='SCANNED_RECONSTRUCTED' for r in audit),reasons=dict(REASONS),strict_original_verified=False,provider_catalog_only=True,clock_reconstructed=True,entry_start=START.isoformat(),entry_end=END.isoformat(),exit_tail=TAIL.isoformat())
     (a.out/'summary.json').write_text(json.dumps(result,indent=2));print(json.dumps(result))
 if __name__=='__main__':main()
