@@ -13,7 +13,10 @@ from stop33_long import LONG_SETUP_VERSION, is_stable_symbol, long_setup
 core=m.core; D=Path('data')
 assert json.load(open('config/paper.json'))['dry_run'] is True
 assert hashlib.sha256(Path('ops/six_portfolios.py').read_bytes()).hexdigest()=='ea4229fe2c78d58f2c851bd3955a9ebb092a0b68128de46bd14602f1bbef0dec'
-assert hashlib.sha256(Path('ops/matrix_research.py').read_bytes()).hexdigest()=='2b5eafde3cb283ec9e9e655bd45890fc2bd9a068837b280423c644ed875c6c87'
+assert hashlib.sha256(Path('ops/matrix_research.py').read_bytes()).hexdigest()=='d52179ecadf7966c57a80db12c67ad3e7fd691ab9c0d9f6e0e81f545a07568cc'
+ENTRY_SIGNAL_SECONDS = 15 * 60
+LONG_CHASE_PCT = .20
+
 ANCHOR=[('BTC Lead-Lag','<',.5),('Volatility Jump','<',2.5),('Hurst Exponent','>=',.5),('Spot-Futures Basis','<',10.),('OKX Agent Momentum','>=',0.)]
 def num(x): return isinstance(x,(int,float)) and math.isfinite(x)
 def route(f):
@@ -250,12 +253,121 @@ def direction_groups(source, side):
                 if isinstance(group, dict) and group.get('side') == side)
 
 
+def entry_expiry(opened, plan_expiry):
+    expiry = opened + ENTRY_SIGNAL_SECONDS
+    return min(expiry, plan_expiry) if num(plan_expiry) else expiry
+
+
+def candidate_setup(group):
+    side = group['side']
+    if side == 'long':
+        f, blocked, cut, errors, context = long_market_features(group['symbol'], group['opened'])
+        published = None
+        required = ['Approach Acceleration', 'Volume Exhaustion']
+    else:
+        model = group['models'].get('F01-HYBRID', {})
+        context = group.get('context15')
+        if (not num(group.get('chop')) or group['chop'] >= 61.8
+                or not num(model.get('qty')) or model['qty'] <= 0
+                or not num(model.get('stop')) or not context):
+            return None
+        f, cut, published, errors = features(group)
+        required = [key for key, _, _ in ANCHOR] + ['Approach Acceleration', 'Volume Exhaustion']
+        blocked = [key for key, op, limit in ANCHOR
+                   if num(f.get(key)) and not (f[key] < limit if op == '<' else f[key] >= limit)]
+    return dict(side=side, source_opened=group['opened'], source_entry=group['entry'],
+                entry_expires_at=entry_expiry(group['opened'], group.get('entry_expires_at')),
+                features=f, missing=[name for name in required if not num(f.get(name))],
+                cut=cut, published=published, errors=errors, blocked=blocked, geometry=route(f),
+                context15=context)
+
+
+def entry_position(setup, candle, minute, max_chase):
+    sign = 1 if setup['side'] == 'long' else -1
+    if sign == 1 and candle.get('v', 0) <= 0:
+        return None, None, 'EMPTY_ENTRY_MINUTE'
+    raw = candle['o']
+    entry = raw * (1 + sign * core.SLIP)
+    reference = setup['source_entry']
+    chase = entry_chase_pct(entry, reference, sign) if num(reference) and reference > 0 else None
+    difference = sign * chase if chase is not None else None
+    if max_chase is not None:
+        if chase is None:
+            return None, None, 'INVALID_SOURCE_ENTRY'
+        if chase >= max_chase:
+            return None, difference, 'ENTRY_CHASE'
+    levels, error = m.levels({'sign': sign}, entry, 'HYBRID', setup['context15'])
+    if error:
+        return None, difference, error
+    multiplier, reward = setup['geometry']
+    distance = sign * (entry - levels[0]) * multiplier
+    stop, target = entry - sign * distance, entry + sign * reward * distance
+    position = core.position(dict(sign=sign, stop=stop, target=target), raw, 500., minute)
+    if position is None or target <= 0:
+        return None, difference, 'RISK_REJECT'
+    return position, difference, None
+
+
+def entry_policies(side):
+    path = D / f'stop33-{side}-entry-policies.json'
+    if not path.exists():
+        return {}
+    return json.loads(path.read_text())
+
+
+def publish_entry_policy(side, state):
+    policies = entry_policies(side)
+    policies[str(state['start'])] = {
+        'end': state['end'],
+        'max_entry_chase_pct': state['max_entry_chase_pct'],
+        'exclude_stablecoins': state['exclude_stablecoins'],
+    }
+    path = D / f'stop33-{side}-entry-policies.json'
+    temporary = path.with_suffix('.tmp')
+    temporary.write_text(json.dumps(policies, allow_nan=False))
+    temporary.replace(path)
+
+
+def entry_policy_at(policies, side, minute):
+    current = max((int(start) for start, policy in policies.items()
+                   if int(start) <= minute < policy['end']), default=None)
+    if current is not None:
+        return policies[str(current)]
+    return dict(max_entry_chase_pct=LONG_CHASE_PCT if side == 'long' else None,
+                exclude_stablecoins=side == 'long')
+
+
+def conflicting_candidate(groups, minute, candle, prepared, policy):
+    """Return an eligible opposite signal known at this entry minute."""
+    for key, group in groups:
+        opened = group.get('opened')
+        if not num(opened) or not opened < minute < entry_expiry(opened, group.get('entry_expires_at')):
+            continue
+        if group.get('admission_policy') != m.INDEPENDENT_POLICY:
+            continue
+        if policy['exclude_stablecoins'] and is_stable_symbol(group['symbol']):
+            continue
+        if key not in prepared:
+            try:
+                prepared[key] = candidate_setup(group)
+            except Exception as error:
+                print('OPPOSITE_CANDIDATE_ERROR', key, str(error)[:180], flush=True)
+                prepared[key] = None
+        setup = prepared[key]
+        if setup is None or setup['blocked']:
+            continue
+        position, _, _ = entry_position(setup, candle, minute, policy['max_entry_chase_pct'])
+        if position is not None:
+            return key
+    return None
+
+
 def main(side='short'):
     if side not in ('short', 'long'):
         raise ValueError('Unknown STOP33 engine direction')
     parser = argparse.ArgumentParser(description=f'Run the STOP33 {side.upper()} paper engine')
     parser.add_argument('out', type=Path)
-    parser.add_argument('--max-entry-chase-pct', type=float, default=.20 if side == 'long' else None,
+    parser.add_argument('--max-entry-chase-pct', type=float, default=LONG_CHASE_PCT if side == 'long' else None,
                         help='Skip when price moves this percent in the engine direction from the Matrix entry')
     parser.add_argument('--exclude-stablecoins', action='store_true', default=side == 'long',
                         help='Exclude contracts whose base is on the stablecoin list')
@@ -278,7 +390,6 @@ def main(side='short'):
 
 def run_engine(side, out, max_chase, exclude_stablecoins, parser):
     is_long = side == 'long'
-    sign = 1 if is_long else -1
     long_version = LONG_SETUP_VERSION if is_long else None
     statefile = out / 'state.json'
     if statefile.exists():
@@ -309,9 +420,14 @@ def run_engine(side, out, max_chase, exclude_stablecoins, parser):
                engine_side=side,max_entry_chase_pct=max_chase,exclude_stablecoins=exclude_stablecoins,
                long_setup_version=long_version)
         save(s,statefile)
+    publish_entry_policy(side, s)
+    opposite = 'short' if is_long else 'long'
     print(f'STOP33_{side.upper()}_ONLY_NO_REAL_ORDERS',flush=True)
     print('STOP33_PAPER_STARTED',core.iso(s['start']),core.iso(s['end']),str(out),flush=True)
     while True:
+        source = None
+        opposite_by_symbol = {}
+        prepared = {}
         now=int(time.time()); mature=(now-135)//60*60+60
         window_pending=not (out/'four-hour-report.json').exists()
         if window_pending: mature=min(mature,s['end'])
@@ -328,34 +444,52 @@ def run_engine(side, out, max_chase, exclude_stablecoins, parser):
                     x['status']='UNKNOWN'; x['reason']='CANDLE_GAP'; count(s,'CANDLE_GAP'); break
                 if x['status']=='PENDING':
                     assert s['start']<=u<s['end']
-                    if is_long and b.get('v',0)<=0:
-                        x.update(status='INELIGIBLE',reason='EMPTY_ENTRY_MINUTE')
-                        count(s,'EMPTY_ENTRY_MINUTE')
+                    expiry = entry_expiry(x['source_opened'], x.get('entry_expires_at'))
+                    if u >= expiry:
+                        x.update(status='INELIGIBLE', reason='ENTRY_SIGNAL_EXPIRED')
+                        count(s,'ENTRY_SIGNAL_EXPIRED')
                         break
-                    raw=b['o']; e=raw*(1+sign*core.SLIP)
-                    source_entry = x['source_entry']
-                    chase = entry_chase_pct(e,source_entry,sign) if num(source_entry) and source_entry > 0 else None
-                    if max_chase is not None and chase is None:
-                        x.update(status='INELIGIBLE',reason='INVALID_SOURCE_ENTRY')
-                        count(s,'INVALID_SOURCE_ENTRY')
+                    if source is None:
+                        source = json.loads((D / 'matrix-research.json').read_text())
+                        opposite_policies = entry_policies(opposite)
+                        for other_key, group in direction_groups(source, opposite):
+                            symbol = group.get('symbol')
+                            if isinstance(symbol, str):
+                                opposite_by_symbol.setdefault(symbol, []).append((other_key, group))
+                    # Matrix cursor is the end of the last fully processed minute.
+                    # Do not treat an unpublished opposite lane as an empty lane.
+                    if source['cursor'] < u:
+                        if now >= expiry:
+                            x.update(status='INELIGIBLE', reason='STALE_MATRIX_AT_ENTRY')
+                            count(s,'STALE_MATRIX_AT_ENTRY')
                         break
-                    if max_chase is not None and chase >= max_chase:
-                        x.update(status='INELIGIBLE',reason='ENTRY_CHASE',entry_difference_pct=sign*chase)
-                        count(s,'ENTRY_CHASE')
+                    p, difference, reason = entry_position(x, b, u, max_chase)
+                    if reason:
+                        x.update(status='INELIGIBLE', reason=reason)
+                        if reason == 'ENTRY_CHASE':
+                            x['entry_difference_pct'] = difference
+                        count(s,reason)
                         break
-                    lv,err=m.levels({'sign':sign},e,'HYBRID',x['context15'])
-                    if err: x.update(status='INELIGIBLE',reason=err); break
-                    k,rr=x['geometry']; d=sign*(e-lv[0])*k; stop=e-sign*d; target=e+sign*rr*d
-                    p=core.position(dict(sign=sign,stop=stop,target=target),raw,500.,u)
-                    if p is None or target<=0: x.update(status='INELIGIBLE',reason='RISK_REJECT'); break
-                    x.update(status='OPEN',position=p,entry=e,stop=stop,target=target,qty=p['qty'],opened=u,entry_difference_pct=sign*chase if chase is not None else None); s['used'].append(x['tag']); count(s,'ENTERED')
+                    policy = entry_policy_at(opposite_policies, opposite, u)
+                    conflict = conflicting_candidate(opposite_by_symbol.get(sym, ()), u, b, prepared, policy)
+                    if conflict is not None:
+                        x.update(status='INELIGIBLE', reason='DIRECTION_CONFLICT',
+                                 conflicting_candidate=conflict)
+                        count(s,'DIRECTION_CONFLICT')
+                        break
+                    x.update(status='OPEN', position=p, entry=p['entry'], stop=p['stop'],
+                             target=p['target'], qty=p['qty'], opened=u, entry_difference_pct=difference)
+                    s['used'].append(x['tag'])
+                    count(s,'ENTERED')
                 p=x['position']; res=position_exit_bar(p,b); x['next']=u+60
                 if res:
                     reason,price,amb=res; pnl=p['qty']*(p['sign']*(price-p['entry'])-core.FEE*(price+p['entry']))
                     x.update(status='AMBIGUOUS' if amb else reason,reason=reason,closed=u+60,exit=price,pnl=pnl); break
             save(s,statefile)
         if s['start']<=now<s['end']:
-            source=json.load(open(D/'matrix-research.json')); seen=set(s['seen']); used=set(s['used']); busy={x['symbol'] for x in s['trades'].values() if x['status'] in ('PENDING','OPEN','UNKNOWN')}; pending_tags={x['tag'] for x in s['trades'].values() if x['status'] in ('PENDING','OPEN','UNKNOWN')}
+            if source is None:
+                source = json.loads((D / 'matrix-research.json').read_text())
+            seen=set(s['seen']); used=set(s['used']); busy={x['symbol'] for x in s['trades'].values() if x['status'] in ('PENDING','OPEN','UNKNOWN')}; pending_tags={x['tag'] for x in s['trades'].values() if x['status'] in ('PENDING','OPEN','UNKNOWN')}
             for key,g in sorted(direction_groups(source, side),key=lambda kv:(kv[1]['opened'],kv[0])):
                 if time.time()>=s['end']: break
                 if key in seen or g['opened']<s['start'] or g['opened']>=s['end'] or g.get('admission_policy')!=m.INDEPENDENT_POLICY: continue
@@ -363,33 +497,22 @@ def run_engine(side, out, max_chase, exclude_stablecoins, parser):
                 if exclude_stablecoins and is_stable_symbol(g['symbol']):
                     count(s,'STABLE_BASE_BLOCK'); save(s,statefile); continue
                 count(s,'NEW_LONG_GROUP' if side=='long' else 'NEW_SHORT_GROUP')
-                if side=='short':
-                    r=g['models'].get('F01-HYBRID',{})
-                    # Read the original SHORT entry metadata without looking at later outcomes.
-                    if not num(g.get('chop')) or g['chop']>=61.8 or not num(r.get('qty')) or r['qty']<=0 or not num(r.get('stop')) or not g.get('context15'):
-                        count(s,'ORIGINAL_A_REJECT'); save(s,statefile); continue
                 if g['symbol'] in busy or g['tag'] in used or g['tag'] in pending_tags: count(s,'DUPLICATE_OR_BUSY'); save(s,statefile); continue
                 try:
-                    if side=='long':
-                        f,blocked,cut,errs,entry_context=long_market_features(g['symbol'],g['opened'])
-                        pub=None
-                        required=['Approach Acceleration','Volume Exhaustion']
-                    else:
-                        f,cut,pub,errs=features(g)
-                        entry_context=g['context15']
-                        required=[key for key,_,_ in ANCHOR]+['Approach Acceleration','Volume Exhaustion']
-                        blocked=[k for k,op,z in ANCHOR if num(f.get(k)) and not (f[k]<z if op=='<' else f[k]>=z)]
-                except Exception as e:
-                    count(s,'SNAPSHOT_OR_FEATURE_ERROR'); print('CANDIDATE_ERROR',key,str(e)[:180],flush=True); save(s,statefile); continue
-                missing=[name for name in required if not num(f.get(name))]
+                    setup = candidate_setup(g)
+                except Exception as error:
+                    count(s,'SNAPSHOT_OR_FEATURE_ERROR'); print('CANDIDATE_ERROR', key, str(error)[:180], flush=True); save(s,statefile); continue
+                if setup is None:
+                    count(s,'ORIGINAL_A_REJECT'); save(s,statefile); continue
                 now2=int(time.time()); due=(now2//60+1)*60
-                evidence=dict(key=key,side=side,symbol=g['symbol'],tag=g['tag'],source_opened=g['opened'],source_entry=g['entry'],cut=cut,published=pub,observed=now2,features=f,missing=missing,blocked=blocked,errors=errs,geometry=route(f),scheduled_entry=due)
+                evidence=dict(setup, key=key, symbol=g['symbol'], tag=g['tag'],
+                              observed=now2, scheduled_entry=due)
                 evidence['confirmation_mode']=g.get('confirmation_mode')
                 evidence['confirming_venues']=g.get('confirming_venues',[])
                 with (out/'candidate-evidence.jsonl').open('a') as fp: fp.write(json.dumps(evidence,allow_nan=False)+'\n')
-                if blocked: count(s,'FILTER_BLOCK'); save(s,statefile); continue
+                if setup['blocked']: count(s,'FILTER_BLOCK'); save(s,statefile); continue
                 if due>=s['end']: count(s,'ENTRY_WINDOW_ENDED'); save(s,statefile); continue
-                s['trades'][key]=dict(evidence,status='PENDING',next=due,context15=entry_context); busy.add(g['symbol']); pending_tags.add(g['tag']); count(s,'SCHEDULED'); save(s,statefile)
+                s['trades'][key]=dict(evidence,status='PENDING',next=due); busy.add(g['symbol']); pending_tags.add(g['tag']); count(s,'SCHEDULED'); save(s,statefile)
         save(s,statefile)
         if window_pending and mature>=s['end'] and all(x['status'] not in ('PENDING','OPEN') or x['next']>=s['end'] for x in s['trades'].values()):
             report(s,out,window=True)

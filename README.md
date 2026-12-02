@@ -19,6 +19,12 @@ The scan snapshot publishes separate SHORT and LONG candidate lists with confirm
 
 The current scanner and collector use USDT perpetual contract identifiers. USDC-margined and COIN-M contracts require additional catalogue mapping and collection support.
 
+## Conflicting directions
+
+Before a paper entry, each engine checks both direction lanes from the same Matrix snapshot. If the same contract has an eligible LONG and SHORT at that entry minute, each engine records its proposed position as `INELIGIBLE` with reason `DIRECTION_CONFLICT`. The opposite candidate must pass its direction's setup, entry-price, and risk checks. An opposite candidate expires at the earlier of its Matrix expiry and 15 minutes after creation. The engines wait for the Matrix cursor to reach the proposed entry minute before applying this check.
+
+The shared runtime data directory retains entry settings by side and run window so the conflict check can use the opposite engine's active price-drift and stablecoin settings. A direction without a recorded policy for that minute uses its documented defaults.
+
 ## Direction-specific paper engines
 
 Run the engines from the runtime root with a separate output directory for each.

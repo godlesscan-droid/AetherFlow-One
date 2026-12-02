@@ -151,7 +151,9 @@ def open_group(s,c,raw,t,warm_points):
     if not math.isfinite(e) or e<=0: count(s,'INVALID_COMMON_ENTRY'); return None
     ctx=c.get('context15')
     g=dict(cohort=NEW_COHORT,symbol=c['symbol'],side=c['side'],tag=c['tag'],opened=t,entry=e,chop=c['chop'],body=c['body'],chase_pct=c['sign']*(raw/c['ref']-1)*100,context15=ctx,models={})
-    if separate: g['admission_policy']=INDEPENDENT_POLICY
+    if separate:
+        g['admission_policy']=INDEPENDENT_POLICY
+        g['entry_expires_at']=min(c['expires'], c.get('superseded',c['expires']))
     # Reuse position calculations and the warmup from the SAME candle series.
     # No additional exchange fetches per model.
     warm_template={}
