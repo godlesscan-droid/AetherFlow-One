@@ -1,0 +1,61 @@
+import unittest, tempfile
+from pathlib import Path
+import pandas as pd
+from reconstructed_combined_replay import original_functions, shape_ok, short_levels, resolve, arbitrate, START, sec, REASONS, rate, window, frame, COL
+
+class ReconstructedTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory()
+        self.g=original_functions(Path(self.temp.name))
+        self.t=sec(START)+120
+        REASONS.clear()
+    def tearDown(self): self.temp.cleanup()
+    def test_original_route(self):
+        self.assertEqual(self.g['route']({'Approach Acceleration':-.3,'Volume Exhaustion':1}), (1.25,2.3))
+        self.assertEqual(self.g['route']({}), (1.,1.9))
+    def test_no_capital_shape(self):
+        self.assertTrue(shape_ok(-1,100,101,98))
+        self.assertFalse(shape_ok(-1,100,104,95))
+    def test_short_tp(self):
+        bars={self.t:dict(o=100,h=100.5,l=97,c=98,v=100)}
+        self.assertEqual(resolve('SHORT',bars,self.t,(100,101,98),self.g)[0],'TP')
+    def test_short_ambiguous(self):
+        bars={self.t:dict(o=100,h=102,l=97,c=98,v=100)}
+        self.assertEqual(resolve('SHORT',bars,self.t,(100,101,98),self.g)[0],'AMBIGUOUS')
+    def test_missing_bar_not_stop(self):
+        self.assertEqual(resolve('SHORT',{},self.t,(100,101,98),self.g)[0],'UNKNOWN_DATA')
+    def test_rate_no_future(self):
+        u=self.t*1000000
+        d=pd.DataFrame([dict(timestamp=u-1000000,local_timestamp=u-500000,funding_rate=.0001),dict(timestamp=u,local_timestamp=u+1,funding_rate=.5)])
+        self.assertEqual(rate(d,pd.Timestamp(self.t,unit='s',tz='UTC')),.0001)
+    def test_stale_rate_rejected(self):
+        u=self.t*1000000
+        d=pd.DataFrame([dict(timestamp=u-1801000000,local_timestamp=u-1801000000,funding_rate=.0001)])
+        with self.assertRaises(ValueError):rate(d,pd.Timestamp(self.t,unit='s',tz='UTC'))
+    def test_missing_closed_window(self):
+        rows=[[START,100,101,99,100,1,100,1,.6]]
+        d=frame(rows)
+        with self.assertRaises(ValueError):window(d,START+pd.Timedelta(minutes=10),300,2)
+    def proposals(self):
+        long=dict(side='LONG',formed=self.t,due=self.t,expires=self.t+900,signal=pd.Series(dict(close=100,swinglow=99,atr=1)))
+        short=dict(side='SHORT',formed=self.t,due=self.t,expires=self.t+900,context=dict(ref=100,atr_pct=.7,high8=100.6,low8=99.5),features={})
+        return long,short
+    def test_direction_conflict(self):
+        a,b=self.proposals()
+        bars={self.t:dict(o=100,h=100.5,l=99.5,c=100,v=100)}
+        self.assertIsNotNone(short_levels(b,100,self.g))
+        self.assertEqual(arbitrate([a,b],{'LONG':[],'SHORT':[]},bars,self.g,'TESTUSDT'),[])
+        self.assertEqual(REASONS['direction_conflict'],1)
+    def test_unknown_opposite_blocks(self):
+        a,_=self.proposals()
+        bars={self.t:dict(o=100,h=101,l=99,c=100,v=1)}
+        self.assertEqual(arbitrate([a],{'LONG':[],'SHORT':[(self.t,self.t+60)]},bars,self.g,'TESTUSDT'),[])
+        self.assertEqual(REASONS['unknown_opposite_LONG'],1)
+    def test_future_opposite_not_veto(self):
+        a,b=self.proposals();b['formed']=self.t+180;b['due']=self.t+180
+        bars={self.t:dict(o=100,h=103,l=99.5,c=102,v=100)}
+        rows=arbitrate([a,b],{'LONG':[],'SHORT':[]},bars,self.g,'TESTUSDT')
+        self.assertEqual(len(rows),1)
+        self.assertEqual(rows[0]['status'],'TP')
+
+if __name__=='__main__':unittest.main(verbosity=2)
