@@ -39,16 +39,35 @@ def fetch(url,params=None):
         except requests.RequestException as e:
             last=e;time.sleep(1.5*(i+1))
     raise RuntimeError(str(last))
-def catalog(exchange):
-    d=json.loads(fetch('https://api.tardis.dev/v1/exchanges/'+exchange))
+def normalize_catalog(d,exchange,start,end):
+    """Use native symbols for identity and normalize case for archive/CSV IDs.
+    Data availability is not a definitive exchange listing record."""
     if d.get('id')!=exchange or not d.get('availableSymbols'):raise ValueError('catalog response')
     active=set()
     for x in d['availableSymbols']:
         if x.get('type')!='perpetual':continue
         a=pd.Timestamp(x['availableSince']);b=pd.Timestamp(x['availableTo']) if x.get('availableTo') else None
-        if a<=START and (b is None or b>=END):active.add(x['id'])
-    if not active:raise ValueError('empty historical provider catalog')
+        if a<=start and (b is None or b>=end):
+            symbol=str(x['id']).strip().upper()
+            if exchange=='binance-futures' and re.fullmatch('[A-Z0-9]+USDT',symbol):
+                active.add(symbol)
+            elif exchange=='okex-swap' and re.fullmatch('[A-Z0-9]+-USDT-SWAP',symbol):
+                active.add(symbol)
+    if not active:raise ValueError('empty normalized historical provider catalog: '+exchange)
     return active
+def catalog(exchange):
+    d=json.loads(fetch('https://api.tardis.dev/v1/exchanges/'+exchange))
+    active=normalize_catalog(d,exchange,START,END)
+    print(json.dumps(dict(catalog=exchange,raw_count=len(d['availableSymbols']),normalized_count=len(active),sample=sorted(active)[:10])),flush=True)
+    return active
+def verify_overlap(archive,bcat,ocat):
+    overlap=archive&bcat
+    dual={s for s in overlap if s[:-4]+'-USDT-SWAP' in ocat}
+    counts=dict(archive_count=len(archive),binance_catalog_count=len(bcat),okx_catalog_count=len(ocat),archive_binance_overlap=len(overlap),dual_positive_matches=len(dual))
+    print(json.dumps(counts),flush=True)
+    if 'BTCUSDT' not in overlap or 'BTCUSDT' not in dual:
+        raise ValueError('historical catalog identity sanity check failed: '+json.dumps(counts))
+    return counts
 def read_zip(url,step):
     blob=fetch(url);digest=fetch(url+'.CHECKSUM').decode().split()[0].lower()
     if hashlib.sha256(blob).hexdigest()!=digest:raise ValueError('checksum')
@@ -286,6 +305,7 @@ def main():
     p=argparse.ArgumentParser();p.add_argument('--shard',type=int,required=True);p.add_argument('--shards',type=int,default=16);p.add_argument('--out',type=Path,required=True);a=p.parse_args();a.out.mkdir(parents=True,exist_ok=True)
     bcat=catalog('binance-futures');ocat=catalog('okex-swap')
     archive={s for s in archive_symbols() if re.fullmatch('[A-Z0-9]+USDT',s)}
+    catalog_counts=verify_overlap(archive,bcat,ocat)
     universe=sorted(s for s in (archive|bcat) if re.fullmatch('[A-Z0-9]+USDT',s) and not is_stable_symbol(s))
     shard=universe[a.shard::a.shards]
     rows=[];audit=[]
@@ -314,6 +334,6 @@ def main():
             (a.out/'audit.json').write_text(json.dumps(audit,indent=2))
     (a.out/'trades.json').write_text(json.dumps(rows,indent=2))
     (a.out/'audit.json').write_text(json.dumps(audit,indent=2))
-    result=dict(shard=a.shard,universe_digest=hashlib.sha256('\n'.join(universe).encode()).hexdigest(),universe_count=len(universe),shard_count=len(shard),scanned=sum(r['status']=='SCANNED_RECONSTRUCTED' for r in audit),data_incomplete=sum(r['status']!='SCANNED_RECONSTRUCTED' for r in audit),reasons=dict(REASONS),strict_original_verified=False,provider_catalog_only=True,clock_reconstructed=True,entry_start=START.isoformat(),entry_end=END.isoformat(),exit_tail=TAIL.isoformat())
+    result=dict(shard=a.shard,catalog_counts=catalog_counts,universe_digest=hashlib.sha256('\n'.join(universe).encode()).hexdigest(),universe_count=len(universe),shard_count=len(shard),scanned=sum(r['status']=='SCANNED_RECONSTRUCTED' for r in audit),data_incomplete=sum(r['status']!='SCANNED_RECONSTRUCTED' for r in audit),reasons=dict(REASONS),strict_original_verified=False,provider_catalog_only=True,clock_reconstructed=True,entry_start=START.isoformat(),entry_end=END.isoformat(),exit_tail=TAIL.isoformat())
     (a.out/'summary.json').write_text(json.dumps(result,indent=2));print(json.dumps(result))
 if __name__=='__main__':main()
