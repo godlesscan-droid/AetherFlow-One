@@ -214,54 +214,92 @@ def save(s,statefile):
 def report(s,out,window=False):
     rows=list(s['trades'].values()); c=Counter(x['status'] for x in rows); closed=[x for x in rows if x['status'] in ('TP','SL')]; p=[x['pnl'] for x in closed]; loss=-sum(min(x,0) for x in p); gain=sum(max(x,0) for x in p)
     strict=[x for x in rows if not x['missing']]; sc=Counter(x['status'] for x in strict)
-    if not s.get('enable_long'):
-        assert all(x['side']=='short' for x in rows), 'NON_SHORT_TRADE'
+    side = s['engine_side']
     r=dict(group='STOP33_SHORT_ONLY',window_snapshot=window,side='short',long_entries=0,entered=sum('opened' in x for x in rows),start=core.iso(s['start']),entry_end=core.iso(s['end']),now=core.iso(int(time.time())),counts=s['counts'],tp=c['TP'],stop=c['SL'],open=c['OPEN'],pending=c['PENDING'],ambiguous=c['AMBIGUOUS'],unknown=c['UNKNOWN'],ineligible=c['INELIGIBLE'],max_entry_chase_pct=s.get('max_entry_chase_pct'),net=sum(p),net_stop_first=sum(x.get('pnl',0) for x in rows if x['status'] in ('TP','SL','AMBIGUOUS')),tp_rate=100*c['TP']/len(closed) if closed else None,pf=gain/loss if loss else None,all_feature_values_present_counts=dict(sc),all_feature_values_present_net=sum(x.get('pnl',0) for x in strict if x['status'] in ('TP','SL')),funding_included=False,portfolio_cap=False,real_orders=False,entry_price='NEXT_MINUTE_OPEN_PROXY',source='NEW_MATRIX_COMMON_GROUPS_ONLY',missing_policy='KEEP_BASELINE',basis_identity_verified=False,parquet_receipt_verified=False,release_ready=False)
-    if s.get('enable_long'):
-        r.update(group='STOP33_LONG_SHORT', side='both', stablecoins_excluded=True,
-                 long_setup_version=s['long_setup_version'],
-                 long_entries=sum(x['side']=='long' and 'opened' in x for x in rows),
-                 short_entries=sum(x['side']=='short' and 'opened' in x for x in rows),
-                 by_side={side:dict(Counter(x['status'] for x in rows if x['side']==side))
-                          for side in ('short','long')})
+    r.update(stablecoins_excluded=s['exclude_stablecoins'], short_entries=r['entered'])
+    if side == 'long':
+        r.update(group='STOP33_LONG_ONLY', side='long', long_setup_version=s['long_setup_version'],
+                 long_entries=r['entered'], short_entries=0)
     p=out/'report.tmp'; p.write_text(json.dumps(r,indent=2)); p.replace(out/'report.json'); print('STOP33_PAPER',json.dumps(r),flush=True)
     if window:
         p=out/'four-hour-report.tmp'; p.write_text(json.dumps(r,indent=2)); p.replace(out/'four-hour-report.json'); print('STOP33_4H_WINDOW_COMPLETE',str(out/'four-hour-report.json'),flush=True)
 def count(s,k): s['counts'][k]=s['counts'].get(k,0)+1
 
-def main():
-    parser = argparse.ArgumentParser(description='Run the STOP33 paper strategy')
+def validate_trade_direction(trade, side):
+    if trade.get('side') != side:
+        raise ValueError('Trade side differs from the engine direction')
+    position = trade.get('position')
+    if position is None and trade.get('status') != 'OPEN':
+        return
+    sign = 1 if side == 'long' else -1
+    if not isinstance(position, dict) or position.get('sign') != sign:
+        raise ValueError('Position sign differs from the engine direction')
+
+
+def direction_groups(source, side):
+    return ((key, group) for key, group in source['groups'].items()
+            if isinstance(group, dict) and group.get('side') == side)
+
+
+def main(side='short'):
+    if side not in ('short', 'long'):
+        raise ValueError('Unknown STOP33 engine direction')
+    parser = argparse.ArgumentParser(description=f'Run the STOP33 {side.upper()} paper engine')
     parser.add_argument('out', type=Path)
-    parser.add_argument('--enable-long', action='store_true', help='Enable the separate LONG setup in paper mode')
-    parser.add_argument('--max-entry-chase-pct', type=float,
-                        help='Skip when price has already moved this percent in the selected direction from the Matrix entry')
+    parser.add_argument('--max-entry-chase-pct', type=float, default=.20 if side == 'long' else None,
+                        help='Skip when price moves this percent in the engine direction from the Matrix entry')
+    parser.add_argument('--exclude-stablecoins', action='store_true', default=side == 'long',
+                        help='Exclude contracts whose base is on the stablecoin list')
     args = parser.parse_args()
     max_chase = args.max_entry_chase_pct
-    if args.enable_long and max_chase is None:
-        max_chase = .20
     if max_chase is not None and (not math.isfinite(max_chase) or max_chase <= 0):
         parser.error('--max-entry-chase-pct must be positive and finite')
-    out = args.out
+
+    out = args.out.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    lock_name = 'stop33-paper-4h.lock' if side == 'short' else 'stop33-long-paper-4h.lock'
+    with (D / lock_name).open('a') as engine_lock, (out / '.stop33.lock').open('a') as output_lock:
+        try:
+            fcntl.flock(engine_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(output_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            parser.error('This engine or output directory is already in use')
+        run_engine(side, out, max_chase, args.exclude_stablecoins, parser)
+
+
+def run_engine(side, out, max_chase, exclude_stablecoins, parser):
+    is_long = side == 'long'
+    sign = 1 if is_long else -1
+    long_version = LONG_SETUP_VERSION if is_long else None
     statefile = out / 'state.json'
-    lock=open(D/'stop33-paper-4h.lock','a'); fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
     if statefile.exists():
-        s=json.load(open(statefile))
-        if (
-            s.get('max_entry_chase_pct') != max_chase
-            or s.get('enable_long', False) != args.enable_long
-            or (args.enable_long and s.get('long_setup_version') != LONG_SETUP_VERSION)
-        ):
-            parser.error('Use the existing direction mode, LONG rule version and chase threshold when resuming, or choose a new output directory')
+        s = json.loads(statefile.read_text())
+        if s.get('enable_long') or s.get('engine_side', 'short') != side:
+            parser.error('The state belongs to a different direction or the old combined engine; use a new output directory')
+        if (s.get('max_entry_chase_pct') != max_chase
+                or s.get('exclude_stablecoins', False) != exclude_stablecoins
+                or s.get('long_setup_version') != long_version):
+            parser.error('Use the existing engine settings when resuming, or choose a new output directory')
+        for trade in s['trades'].values():
+            try:
+                validate_trade_direction(trade, side)
+            except ValueError as error:
+                parser.error(str(error))
+        s.update(engine_side=side, exclude_stablecoins=exclude_stablecoins)
     else:
+        if any((out / name).exists() for name in ('report.json', 'four-hour-report.json', 'candidate-evidence.jsonl')):
+            parser.error('The output directory contains previous results without a state file')
         source=json.load(open(D/'matrix-research.json')); now=int(time.time())
         assert source['cursor']>=now-900,('STALE_MATRIX_CURSOR',core.iso(source['cursor']))
         assert source.get('groups'), 'NO_MATRIX_GROUPS'
         # Probe DB before the clock starts. Existing trades are never imported.
         core.load_bars(['BTC-USDT-PERP'],now//60*60-180,now//60*60-60)
         now=int(time.time()); start=(now//60+1)*60
-        s=dict(start=start,end=start+14400,seen=[],used=[],trades={},counts={},max_entry_chase_pct=max_chase,enable_long=args.enable_long,
-               long_setup_version=LONG_SETUP_VERSION if args.enable_long else None); save(s,statefile)
-    print('STOP33_LONG_SHORT_NO_REAL_ORDERS' if args.enable_long else 'STOP33_SHORT_ONLY_NO_REAL_ORDERS',flush=True)
+        s=dict(start=start,end=start+14400,seen=[],used=[],trades={},counts={},
+               engine_side=side,max_entry_chase_pct=max_chase,exclude_stablecoins=exclude_stablecoins,
+               long_setup_version=long_version)
+        save(s,statefile)
+    print(f'STOP33_{side.upper()}_ONLY_NO_REAL_ORDERS',flush=True)
     print('STOP33_PAPER_STARTED',core.iso(s['start']),core.iso(s['end']),str(out),flush=True)
     while True:
         now=int(time.time()); mature=(now-135)//60*60+60
@@ -269,7 +307,7 @@ def main():
         if window_pending: mature=min(mature,s['end'])
         # Resolve each planned entry and open trade from closed candles only.
         for key,x in s['trades'].items():
-            assert x['side']=='short' or (args.enable_long and x['side']=='long'), 'INVALID_TRADE_SIDE'
+            validate_trade_direction(x, side)
             if x['status'] not in ('PENDING','OPEN'): continue
             t=x['next']; sym=x['symbol']; end=min(mature,t+3600)
             if t>=end: continue
@@ -280,11 +318,10 @@ def main():
                     x['status']='UNKNOWN'; x['reason']='CANDLE_GAP'; count(s,'CANDLE_GAP'); break
                 if x['status']=='PENDING':
                     assert s['start']<=u<s['end']
-                    if args.enable_long and b.get('v',0)<=0:
+                    if is_long and b.get('v',0)<=0:
                         x.update(status='INELIGIBLE',reason='EMPTY_ENTRY_MINUTE')
                         count(s,'EMPTY_ENTRY_MINUTE')
                         break
-                    sign = 1 if x['side']=='long' else -1
                     raw=b['o']; e=raw*(1+sign*core.SLIP)
                     source_entry = x['source_entry']
                     chase = entry_chase_pct(e,source_entry,sign) if num(source_entry) and source_entry > 0 else None
@@ -309,14 +346,11 @@ def main():
             save(s,statefile)
         if s['start']<=now<s['end']:
             source=json.load(open(D/'matrix-research.json')); seen=set(s['seen']); used=set(s['used']); busy={x['symbol'] for x in s['trades'].values() if x['status'] in ('PENDING','OPEN','UNKNOWN')}; pending_tags={x['tag'] for x in s['trades'].values() if x['status'] in ('PENDING','OPEN','UNKNOWN')}
-            for key,g in sorted(source['groups'].items(),key=lambda kv:(kv[1]['opened'],kv[0])):
+            for key,g in sorted(direction_groups(source, side),key=lambda kv:(kv[1]['opened'],kv[0])):
                 if time.time()>=s['end']: break
                 if key in seen or g['opened']<s['start'] or g['opened']>=s['end'] or g.get('admission_policy')!=m.INDEPENDENT_POLICY: continue
-                side=g['side']
-                if side!='short' and not (args.enable_long and side=='long'):
-                    s['seen'].append(key); seen.add(key); count(s,'NON_SHORT_IGNORED'); save(s,statefile); continue
                 s['seen'].append(key); seen.add(key)
-                if args.enable_long and is_stable_symbol(g['symbol']):
+                if exclude_stablecoins and is_stable_symbol(g['symbol']):
                     count(s,'STABLE_BASE_BLOCK'); save(s,statefile); continue
                 count(s,'NEW_LONG_GROUP' if side=='long' else 'NEW_SHORT_GROUP')
                 if side=='short':
@@ -350,4 +384,5 @@ def main():
         else: report(s,out)
         if (out/'four-hour-report.json').exists() and now>=s['end'] and not any(x['status'] in ('PENDING','OPEN') for x in s['trades'].values()): print('STOP33_PAPER_FOLLOW_COMPLETE',str(out),flush=True); break
         time.sleep(30)
-if __name__=='__main__': main()
+if __name__ == '__main__':
+    main('short')
