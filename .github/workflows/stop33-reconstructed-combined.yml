@@ -29,6 +29,9 @@ jobs:
         run: |
           python -m py_compile reconstructed_combined_replay.py summarize_reconstructed.py
           python -m unittest -v test_stop33_long_v3 test_reconstructed_combined
+      - name: Verify actual historical catalog intersection before replay
+        run: |
+          python -c "from reconstructed_combined_replay import catalog,archive_symbols,verify_overlap; verify_overlap(set(archive_symbols()),catalog('binance-futures'),catalog('okex-swap'))"
   replay:
     needs: validate
     runs-on: ubuntu-latest
@@ -78,3 +81,7 @@ jobs:
           name: reconstructed-combined-result
           path: research-output/
           retention-days: 3
+      - name: Require 100 confirmed reconstructed closures for research success
+        if: always()
+        run: |
+          python3 -c "import json; s=json.load(open('research-output/combined_summary.json')); assert s['research_status']=='RECONSTRUCTED_100_CLOSED', s['research_status']"
