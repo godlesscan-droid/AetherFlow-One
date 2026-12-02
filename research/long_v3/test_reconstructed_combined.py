@@ -1,7 +1,7 @@
 import unittest, tempfile
 from pathlib import Path
 import pandas as pd
-from reconstructed_combined_replay import original_functions, shape_ok, short_levels, resolve, arbitrate, START, sec, REASONS, rate, window, frame, COL
+from reconstructed_combined_replay import original_functions, shape_ok, short_levels, resolve, arbitrate, START, sec, REASONS, rate, window, frame, COL, normalize_catalog, verify_overlap, END
 
 class ReconstructedTests(unittest.TestCase):
     def setUp(self):
@@ -57,5 +57,27 @@ class ReconstructedTests(unittest.TestCase):
         rows=arbitrate([a,b],{'LONG':[],'SHORT':[]},bars,self.g,'TESTUSDT')
         self.assertEqual(len(rows),1)
         self.assertEqual(rows[0]['status'],'TP')
+
+
+    def test_lowercase_binance_catalog(self):
+        d=dict(id='binance-futures',availableSymbols=[
+            dict(id='btcusdt',type='perpetual',availableSince='2020-01-01T00:00:00Z'),
+            dict(id='ethusdt',type='perpetual',availableSince='2020-01-01T00:00:00Z'),
+            dict(id='btcusdt_261225',type='future',availableSince='2020-01-01T00:00:00Z'),
+            dict(id='lateusdt',type='perpetual',availableSince='2026-11-02T00:00:00Z'),
+            dict(id='oldusdt',type='perpetual',availableSince='2020-01-01T00:00:00Z',availableTo='2026-10-01T00:00:00Z')])
+        self.assertEqual(normalize_catalog(d,'binance-futures',START,END),{'BTCUSDT','ETHUSDT'})
+    def test_okx_catalog_case_and_identity(self):
+        d=dict(id='okex-swap',availableSymbols=[
+            dict(id='btc-usdt-swap',type='perpetual',availableSince='2020-01-01T00:00:00Z'),
+            dict(id='BTC-USD-SWAP',type='perpetual',availableSince='2020-01-01T00:00:00Z')])
+        self.assertEqual(normalize_catalog(d,'okex-swap',START,END),{'BTC-USDT-SWAP'})
+    def test_zero_overlap_fails(self):
+        with self.assertRaises(ValueError):
+            verify_overlap({'BTCUSDT'},{'ETHUSDT'},{'BTC-USDT-SWAP'})
+    def test_positive_overlap_no_false_absence(self):
+        d=verify_overlap({'BTCUSDT','ETHUSDT'},{'BTCUSDT','ETHUSDT'},{'BTC-USDT-SWAP'})
+        self.assertEqual(d['archive_binance_overlap'],2)
+        self.assertEqual(d['dual_positive_matches'],1)
 
 if __name__=='__main__':unittest.main(verbosity=2)
