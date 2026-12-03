@@ -1,7 +1,10 @@
 import unittest, tempfile
 from pathlib import Path
 import pandas as pd
-from reconstructed_combined_replay import original_functions, shape_ok, short_levels, resolve, arbitrate, START, sec, REASONS, rate, window, frame, COL, normalize_catalog, verify_overlap, END
+import polars as pl
+from rinng.store.schemas import OHLCV
+from rinng.analysis.types import check_ohlcv
+from reconstructed_combined_replay import original_functions, shape_ok, short_levels, resolve, arbitrate, START, sec, REASONS, rate, window, frame, COL, normalize_catalog, verify_overlap, END, polars_bars
 
 class ReconstructedTests(unittest.TestCase):
     def setUp(self):
@@ -79,5 +82,23 @@ class ReconstructedTests(unittest.TestCase):
         d=verify_overlap({'BTCUSDT','ETHUSDT'},{'BTCUSDT','ETHUSDT'},{'BTC-USDT-SWAP'})
         self.assertEqual(d['archive_binance_overlap'],2)
         self.assertEqual(d['dual_positive_matches'],1)
+
+
+    def test_binance_schema_native_identity(self):
+        d=frame([[START,100,101,99,100,1,100,10,.6]])
+        x=polars_bars(d,'BTC-USDT-PERP','5m')
+        self.assertEqual(dict(x.schema),OHLCV.schema)
+        self.assertEqual(check_ohlcv(x),('BTC-USDT-PERP','5m'))
+        self.assertEqual(x['exchange'][0],'binance')
+        self.assertEqual(x['trades'][0],10)
+        self.assertTrue(x['is_closed'][0])
+    def test_okx_schema_nullable_original_fields(self):
+        d=frame([[START,100,101,99,100,1,100,None,None]])
+        x=polars_bars(d,'BTC-USDT-PERP','1h','okx')
+        self.assertEqual(dict(x.schema),OHLCV.schema)
+        self.assertEqual(check_ohlcv(x),('BTC-USDT-PERP','1h'))
+        self.assertEqual(x['exchange'][0],'okx')
+        self.assertIsNone(x['taker_buy_volume'][0])
+        self.assertIsNone(x['trades'][0])
 
 if __name__=='__main__':unittest.main(verbosity=2)
