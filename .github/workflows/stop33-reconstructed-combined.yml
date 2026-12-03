@@ -32,6 +32,8 @@ jobs:
       - name: Verify actual historical catalog intersection before replay
         run: |
           python -c "from reconstructed_combined_replay import catalog,archive_symbols,verify_overlap; verify_overlap(set(archive_symbols()),catalog('binance-futures'),catalog('okex-swap'))"
+      - name: Verify real Binance and OKX RINNG snapshots before replay
+        run: python snapshot_smoke.py
   replay:
     needs: validate
     runs-on: ubuntu-latest
