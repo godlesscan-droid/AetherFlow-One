@@ -1,10 +1,12 @@
 import unittest, tempfile
 from pathlib import Path
 import pandas as pd
+import numpy as np
+from stop33_long_v3_research import indicators, long_gate
 import polars as pl
 from rinng.store.schemas import OHLCV
 from rinng.analysis.types import check_ohlcv
-from reconstructed_combined_replay import original_functions, shape_ok, short_levels, resolve, arbitrate, START, sec, REASONS, rate, window, frame, COL, normalize_catalog, verify_overlap, END, polars_bars
+from reconstructed_combined_replay import original_functions, shape_ok, short_levels, resolve, arbitrate, START, sec, REASONS, rate, window, frame, COL, normalize_catalog, verify_overlap, END, polars_bars, indicators5, long_reject_reason
 
 class ReconstructedTests(unittest.TestCase):
     def setUp(self):
@@ -100,5 +102,29 @@ class ReconstructedTests(unittest.TestCase):
         self.assertEqual(x['exchange'][0],'okx')
         self.assertIsNone(x['taker_buy_volume'][0])
         self.assertIsNone(x['trades'][0])
+
+
+    def test_zero_volume_and_null_okx_buy_volume(self):
+        d=frame([[START+pd.Timedelta(minutes=5*i),100,101,99,100,0.,0.,None,None] for i in range(45)])
+        h=frame([[START+pd.Timedelta(hours=i),100,101,99,100,0.,0.,None,None] for i in range(101)])
+        q,hr=indicators5(d,h)
+        self.assertTrue(q.buyshare.isna().all())
+        self.assertTrue(q.relvol.isna().all())
+        self.assertTrue(hr.buyshare.isna().all())
+        self.assertTrue(hr.relvol.isna().all())
+        self.assertTrue(q.taker_buy_volume.isna().all())
+    def test_object_dtype_zero_volume_ratio(self):
+        d=pd.DataFrame(dict(open=[100.]*15,high=[101.]*15,low=[99.]*15,close=[100.]*15,volume=[0.]*14+[2.],taker_buy_volume=[None]*14+[1.]))
+        d['taker_buy_volume']=d.taker_buy_volume.astype(object)
+        q=indicators(d)
+        self.assertTrue(q.buyshare.iloc[:-1].isna().all())
+        self.assertEqual(q.buyshare.iloc[-1],.5)
+        self.assertTrue(pd.isna(q.relvol.iloc[-1]))
+    def test_long_diagnostics_equal_gate(self):
+        q=pd.DataFrame(dict(open=np.arange(100.)+100,high=np.arange(100.)+101,low=np.arange(100.)+99,close=np.arange(100.)+100.5,volume=100.,taker_buy_volume=60.))
+        q=indicators(q)
+        self.assertEqual(long_reject_reason(q,q,q,q) is None,long_gate(q,q,q,q))
+        q2=q.copy();q2.loc[99,'close']=1.
+        self.assertEqual(long_reject_reason(q,q2,q,q),'long_symbol_trend_reject')
 
 if __name__=='__main__':unittest.main(verbosity=2)
