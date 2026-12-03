@@ -21,12 +21,13 @@ by_side={}
 for side in ('SHORT','LONG','TOTAL'):
     selected=[r for r in closed if side=='TOTAL' or r['side']==side];n=len(selected);tp=sum(r['status']=='TP' for r in selected)
     by_side[side]=dict(closed=n,TP=tp,SL=n-tp,win_rate_pct=100*tp/n if n else None)
-reasons=Counter()
-for s in summaries:reasons.update(s['reasons'])
+reasons=Counter();errors=Counter()
+for s in summaries:
+    reasons.update(s['reasons']);errors.update(s.get('errors',{}))
 report=dict(strict_status='INCOMPLETE',strict_original_verified=False,strict_verified_closed=0,
     research_status='RECONSTRUCTED_100_CLOSED' if len(closed)==100 and coverage_ok and unique else 'RECONSTRUCTED_INCOMPLETE',
     research_only=True,target_closed=100,shards_completed=len(shards),shards_expected=a.shards,full_archive_inventory_covered=coverage_ok,duplicate_trades=not unique,
-    audit_statuses=dict(Counter(r['status'] for r in audit)),closure_statuses=dict(Counter(r['status'] for r in rows)),reasons=dict(reasons),by_side=by_side,
+    audit_statuses=dict(Counter(r['status'] for r in audit)),closure_statuses=dict(Counter(r['status'] for r in rows)),reasons=dict(reasons),errors=dict(errors.most_common()),by_side=by_side,
     limitations=['Historical third-party coverage metadata, not original exchange snapshots','Unverified OKX absence excluded; not a complete Binance-only cohort','Reconstructed publication/receipt clock','Pinned upstream RINNG, unverified original Oracle local code','Tardis timestamped historical funding and Binance archives are independent sources, not original collector receipts'])
 (a.out/'combined_summary.json').write_text(json.dumps(report,indent=2))
 (a.out/'candidate_audit.json').write_text(json.dumps(audit,indent=2))
