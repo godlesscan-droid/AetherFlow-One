@@ -18,6 +18,7 @@ from stop33_long import is_stable_symbol
 from stop33_long_v3_research import indicators, trend, breakout, long_gate, levels as long_levels
 from full_universe_preflight import archive_symbols
 from rinng.analysis import agents
+from rinng.store.schemas import OHLCV
 
 DAY=pd.Timestamp('2026-11-01T00:00:00Z')
 START=DAY+pd.Timedelta(hours=2)
@@ -26,6 +27,11 @@ TAIL=DAY+pd.Timedelta(days=4)
 COL=['open','high','low','close','volume','quote_volume','trades','taker_buy_volume']
 BASE='https://data.binance.vision/data/'
 REASONS=Counter()
+ERRORS=Counter()
+def record_error(stage,e):
+    msg=f'{stage}: {type(e).__name__}: {str(e).splitlines()[0][:180]}'
+    ERRORS[msg]+=1
+    if ERRORS[msg]==1:print(msg,flush=True)
 def sec(t):return int(pd.Timestamp(t).timestamp())
 def ts(x):return pd.Timestamp(x,unit='s',tz='UTC')
 def fetch(url,params=None):
@@ -141,14 +147,19 @@ def window(d,cut,step,n):
     x=d.reindex(idx)
     if x[['open','high','low','close','volume','quote_volume']].isna().any().any():raise ValueError('incomplete closed window')
     return x
-def polars_bars(d):
+def polars_bars(d,symbol,timeframe,exchange='binance'):
     x=d.reset_index(names='open_time')
-    return pl.from_pandas(x).with_columns(pl.col('open_time').cast(pl.Datetime('ms','UTC')),pl.lit(True).alias('is_closed'))
-def verdict(five,hour,cut,fund):
+    f=pl.from_pandas(x).with_columns(
+        pl.lit(symbol).alias('symbol'),
+        pl.lit(timeframe).alias('timeframe'),
+        pl.lit(exchange).alias('exchange'),
+        pl.lit(True).alias('is_closed'))
+    return f.select([pl.col(k).cast(dtype).alias(k) for k,dtype in OHLCV.schema.items()])
+def verdict(five,hour,cut,fund,symbol,exchange='binance'):
     q=window(five,cut,300,864)
     h=window(hour,cut.floor('h'),3600,720)
     if q.quote_volume.tail(288).sum()<2000000:return {'lean':'none'},[],[]
-    s=agents.snapshot(polars_bars(q),polars_bars(h),derivs={'funding':{'rate_pct':100*fund}},price_chg_24h=100*(q.close.iloc[-1]/q.close.iloc[-289]-1))
+    s=agents.snapshot(polars_bars(q,symbol,'5m',exchange),polars_bars(h,symbol,'1h',exchange),derivs={'funding':{'rate_pct':100*fund}},price_chg_24h=100*(q.close.iloc[-1]/q.close.iloc[-289]-1))
     votes=agents.votes(s);v=agents.verdict(votes)
     return v,[x.to_json() for x in votes],agents.scenarios(s,votes,v['lean'])
 def indicators5(d,h):
@@ -175,7 +186,7 @@ def original_functions(temp):
     return g
 def write5(temp,s,d):
     p=temp/'rinng_history'/'binance'/s/'5m.parquet';p.parent.mkdir(parents=True,exist_ok=True)
-    polars_bars(d).write_parquet(p)
+    polars_bars(d,s,'5m').write_parquet(p)
 def shape_ok(sign,raw,stop,target):
     p=dict(sign=sign,stop=stop,target=target)
     return all(core.distance(p,v) is not None for v in (raw,raw*(1+sign*core.BUFFER),raw*(1+sign*core.SLIP)))
@@ -245,16 +256,16 @@ def work(s,listed,b5,bh,bq,bhr,temp,g):
         elif long_gate(q.loc[:cut],h.loc[:cut],bq.loc[:cut],bhr.loc[:cut]) and (not listed or (trend(orh.loc[:cut]) and breakout(oq.loc[:cut]))):
             candidates.append(dict(side='LONG',formed=t+120,due=t+120,expires=t+900,signal=q.loc[cut]))
         try:
-            v,_,plans=verdict(f5,f1h,cut,rate(fr,cut))
+            v,_,plans=verdict(f5,f1h,cut,rate(fr,cut),canonical)
             if v['lean']!='short':continue
             votes=[]
             if listed:
-                ov,votes,_=verdict(o5,oh,cut,rate(of,cut))
+                ov,votes,_=verdict(o5,oh,cut,rate(of,cut),canonical,'okx')
                 if ov['lean']!='short':continue
             scenarios=[p for p in plans if p['side']=='short' and p.get('aligned')]
             if scenarios:short_plans.append((cut,scenarios[0],votes))
         except Exception as e:
-            unknown['SHORT'].append((t,until));REASONS['short_snapshot_incomplete']+=1
+            unknown['SHORT'].append((t,until));REASONS['short_snapshot_incomplete']+=1;record_error('short_snapshot',e)
     if not candidates and not short_plans:return []
     # Actual one-minute exchange archive used for all entries and exits, with no fill across gaps.
     one=daily(s,'1m',DAY,TAIL)
@@ -298,8 +309,8 @@ def work(s,listed,b5,bh,bq,bhr,temp,g):
                 if any(g['num'](f.get(k)) and not(f[k]<v if op=='<' else f[k]>=v) for k,op,v in g['ANCHOR']):break
                 candidates.append(dict(side='SHORT',formed=opened+120,due=due,expires=min(expiry,opened+900),context=ctx,features=f))
                 break
-            except Exception:
-                unknown['SHORT'].append((t,expiry));REASONS['short_feature_incomplete']+=1;break
+            except Exception as e:
+                unknown['SHORT'].append((t,expiry));REASONS['short_feature_incomplete']+=1;record_error('short_feature',e);break
     return arbitrate(candidates,unknown,bars,g,s)
 def main():
     p=argparse.ArgumentParser();p.add_argument('--shard',type=int,required=True);p.add_argument('--shards',type=int,default=16);p.add_argument('--out',type=Path,required=True);a=p.parse_args();a.out.mkdir(parents=True,exist_ok=True)
@@ -327,13 +338,13 @@ def main():
                 result=work(s,listed,b5,bh,bq,bhr,temp,g)
                 rows.extend(result);audit.append(dict(symbol=s,status='SCANNED_RECONSTRUCTED',okx_metadata_match=listed,rows=len(result)))
             except Exception as e:
-                audit.append(dict(symbol=s,status='DATA_INCOMPLETE',okx_metadata_match=listed,error=str(e)[:250]))
+                audit.append(dict(symbol=s,status='DATA_INCOMPLETE',okx_metadata_match=listed,error=str(e)[:250]));record_error('symbol_data',e)
             if s!='BTCUSDT':
                 shutil.rmtree(temp/'rinng_history'/'binance'/(s[:-4]+'-USDT-PERP'),ignore_errors=True)
             (a.out/'trades.json').write_text(json.dumps(rows,indent=2))
             (a.out/'audit.json').write_text(json.dumps(audit,indent=2))
     (a.out/'trades.json').write_text(json.dumps(rows,indent=2))
     (a.out/'audit.json').write_text(json.dumps(audit,indent=2))
-    result=dict(shard=a.shard,catalog_counts=catalog_counts,universe_digest=hashlib.sha256('\n'.join(universe).encode()).hexdigest(),universe_count=len(universe),shard_count=len(shard),scanned=sum(r['status']=='SCANNED_RECONSTRUCTED' for r in audit),data_incomplete=sum(r['status']!='SCANNED_RECONSTRUCTED' for r in audit),reasons=dict(REASONS),strict_original_verified=False,provider_catalog_only=True,clock_reconstructed=True,entry_start=START.isoformat(),entry_end=END.isoformat(),exit_tail=TAIL.isoformat())
+    result=dict(shard=a.shard,catalog_counts=catalog_counts,universe_digest=hashlib.sha256('\n'.join(universe).encode()).hexdigest(),universe_count=len(universe),shard_count=len(shard),scanned=sum(r['status']=='SCANNED_RECONSTRUCTED' for r in audit),data_incomplete=sum(r['status']!='SCANNED_RECONSTRUCTED' for r in audit),reasons=dict(REASONS),errors=dict(ERRORS),strict_original_verified=False,provider_catalog_only=True,clock_reconstructed=True,entry_start=START.isoformat(),entry_end=END.isoformat(),exit_tail=TAIL.isoformat())
     (a.out/'summary.json').write_text(json.dumps(result,indent=2));print(json.dumps(result))
 if __name__=='__main__':main()
