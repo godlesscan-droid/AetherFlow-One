@@ -25,13 +25,17 @@ def aggregate(df,minutes):
     return a
 
 def indicators(df):
-    q=df.copy(); c=q.close
+    q=df.copy()
+    for k in OHLCV+['taker_buy_volume']:
+        q[k]=pd.to_numeric(q[k],errors='raise').astype('float64')
+    c=q.close
     for n in (20,50):
         q[f'ema{n}']=c.ewm(span=n,adjust=False,min_periods=n).mean()
     tr=pd.concat([q.high-q.low,(q.high-c.shift()).abs(),(q.low-c.shift()).abs()],axis=1).max(axis=1,skipna=False)
     q['atr']=tr.ewm(alpha=1/14,adjust=False,min_periods=14).mean()
-    q['relvol']=q.volume/q.volume.shift().rolling(12).mean()
-    q['buyshare']=q.taker_buy_volume/q.volume
+    prior_volume=q.volume.shift().rolling(12).mean()
+    q['relvol']=q.volume/prior_volume.where(prior_volume.gt(0))
+    q['buyshare']=q.taker_buy_volume/q.volume.where(q.volume.gt(0))
     q['swinglow']=q.low.rolling(5).min()
     return q
 
