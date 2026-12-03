@@ -3,7 +3,7 @@ Public archival candles and historical ticker updates only. A reconstructed
 clock and upstream RINNG are NOT proof of the deleted Oracle runtime.
 Strict original-runtime result remains unverified. No missing-data TP/SL.
 """
-import argparse, ast, csv, datetime as dt, gzip, hashlib, io, json, math, re, sqlite3, sys, tempfile, time, zipfile, shutil
+import argparse, ast, csv, datetime as dt, gzip, hashlib, io, json, math, re, sqlite3, sys, tempfile, time, zipfile, shutil, traceback
 from pathlib import Path
 from collections import Counter
 import numpy as np
@@ -22,8 +22,8 @@ from rinng.store.schemas import OHLCV
 
 DAY=pd.Timestamp('2026-11-01T00:00:00Z')
 START=DAY+pd.Timedelta(hours=2)
-END=DAY+pd.Timedelta(hours=6)
-TAIL=DAY+pd.Timedelta(days=4)
+END=DAY+pd.Timedelta(days=1)
+TAIL=DAY+pd.Timedelta(days=7)
 COL=['open','high','low','close','volume','quote_volume','trades','taker_buy_volume']
 BASE='https://data.binance.vision/data/'
 REASONS=Counter()
@@ -31,7 +31,9 @@ ERRORS=Counter()
 def record_error(stage,e):
     msg=f'{stage}: {type(e).__name__}: {str(e).splitlines()[0][:180]}'
     ERRORS[msg]+=1
-    if ERRORS[msg]==1:print(msg,flush=True)
+    if ERRORS[msg]==1:
+        print(msg,flush=True)
+        traceback.print_exception(type(e),e,e.__traceback__,limit=5)
 def sec(t):return int(pd.Timestamp(t).timestamp())
 def ts(x):return pd.Timestamp(x,unit='s',tz='UTC')
 def fetch(url,params=None):
@@ -92,6 +94,8 @@ def read_zip(url,step):
 def frame(rows):
     d=pd.DataFrame(rows,columns=['time']+COL).set_index('time').sort_index()
     if d.index.has_duplicates:raise ValueError('duplicate bars')
+    for k in COL:
+        d[k]=pd.to_numeric(d[k],errors='raise').astype('float64')
     return d
 def binance(sym,tf,dates,spot=False,monthly=False):
     step={'1m':60,'5m':300,'1h':3600}[tf];parts=[]
@@ -174,6 +178,19 @@ def complete_long(q,h,cut,require_buy):
     a=q.loc[:cut].tail(100);b=h.loc[:cut].tail(100)
     cols=['open','high','low','close','volume']
     return len(a)==100 and len(b)==100 and a.index[-1]==cut and b.index[-1]==cut.floor('h') and not a[cols].isna().any().any() and not b[cols].isna().any().any() and (not require_buy or pd.notna(a.iloc[-1].taker_buy_volume))
+def long_reject_reason(q,h,bq,bh):
+    if not trend(h):return 'long_symbol_trend_reject'
+    if not trend(bh):return 'long_btc_trend_reject'
+    if not breakout(q):return 'long_breakout_reject'
+    if not (len(bq)>=5 and pd.notna(bq.close.iloc[-5:]).all() and bq.close.iloc[-1]>bq.close.iloc[-2] and bq.close.iloc[-1]>bq.close.iloc[-5]):
+        return 'long_btc_momentum_reject'
+    b=q.iloc[-1]
+    if not b.relvol>=1.2:return 'long_relative_volume_reject'
+    if not .55<=b.buyshare<=1:return 'long_buyshare_reject'
+    if not (math.isfinite(b.atr) and b.atr>0):return 'long_atr_reject'
+    # Guard against divergence of instrumentation from actual strategy.
+    if not long_gate(q,h,bq,bh):raise AssertionError('LONG V3 diagnostic disagrees with gate')
+    return None
 def points(d):
     return {sec(t):dict(o=float(r.open),h=float(r.high),l=float(r.low),c=float(r.close),v=float(r.volume)) for t,r in d.iterrows()}
 def original_functions(temp):
@@ -251,10 +268,19 @@ def work(s,listed,b5,bh,bq,bhr,temp,g):
     candidates=[];unknown={'LONG':[],'SHORT':[]};short_plans=[]
     for cut in pd.date_range(START-pd.Timedelta(minutes=15),END-pd.Timedelta(minutes=15),freq='15min'):
         t=sec(cut);until=t+1260
+        REASONS['long_checks']+=1
         if not complete_long(q,h,cut,True) or not complete_long(bq,bhr,cut,True) or (listed and not complete_long(oq,orh,cut,False)):
             unknown['LONG'].append((t,t+900));REASONS['long_data_incomplete']+=1
-        elif long_gate(q.loc[:cut],h.loc[:cut],bq.loc[:cut],bhr.loc[:cut]) and (not listed or (trend(orh.loc[:cut]) and breakout(oq.loc[:cut]))):
-            candidates.append(dict(side='LONG',formed=t+120,due=t+120,expires=t+900,signal=q.loc[cut]))
+        else:
+            # First failing condition, in the same order as the independent V3 gate.
+            reason=long_reject_reason(q.loc[:cut],h.loc[:cut],bq.loc[:cut],bhr.loc[:cut])
+            if reason:
+                REASONS[reason]+=1
+            elif listed and not (trend(orh.loc[:cut]) and breakout(oq.loc[:cut])):
+                REASONS['long_okx_reject']+=1
+            else:
+                REASONS['long_candidate']+=1
+                candidates.append(dict(side='LONG',formed=t+120,due=t+120,expires=t+900,signal=q.loc[cut]))
         try:
             v,_,plans=verdict(f5,f1h,cut,rate(fr,cut),canonical)
             if v['lean']!='short':continue
@@ -263,7 +289,9 @@ def work(s,listed,b5,bh,bq,bhr,temp,g):
                 ov,votes,_=verdict(o5,oh,cut,rate(of,cut),canonical,'okx')
                 if ov['lean']!='short':continue
             scenarios=[p for p in plans if p['side']=='short' and p.get('aligned')]
-            if scenarios:short_plans.append((cut,scenarios[0],votes))
+            if scenarios:
+                REASONS['short_plan']+=1
+                short_plans.append((cut,scenarios[0],votes))
         except Exception as e:
             unknown['SHORT'].append((t,until));REASONS['short_snapshot_incomplete']+=1;record_error('short_snapshot',e)
     if not candidates and not short_plans:return []
@@ -305,7 +333,10 @@ def work(s,listed,b5,bh,bq,bhr,temp,g):
                     db.execute('INSERT OR REPLACE INTO snapshots VALUES(?,?,?,?)',(p['tag'],ts(t).isoformat(),ts(published).isoformat(),json.dumps(dict(symbol=canonical,side='short',okx={'agents':votes}))))
                 f,_,_,errors=g['features'](dict(tag=p['tag'],symbol=canonical,opened=opened))
                 required=[k for k,_,_ in g['ANCHOR'] if listed or k!='OKX Agent Momentum']+['Approach Acceleration','Volume Exhaustion']
-                if errors or any(not g['num'](f.get(k)) for k in required):raise ValueError('original feature missing')
+                missing=[k for k in required if not g['num'](f.get(k))]
+                if errors or missing:
+                    for k in missing:REASONS['short_missing_'+k]+=1
+                    raise ValueError('original feature missing: '+','.join(missing)+'; '+str(errors))
                 if any(g['num'](f.get(k)) and not(f[k]<v if op=='<' else f[k]>=v) for k,op,v in g['ANCHOR']):break
                 candidates.append(dict(side='SHORT',formed=opened+120,due=due,expires=min(expiry,opened+900),context=ctx,features=f))
                 break
