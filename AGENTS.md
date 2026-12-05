@@ -1,3 +1,5 @@
-# STOP33-only scope
+# STOP33 retired — legacy reference only
 
-Keep only STOP33 candidate generation, entry, TP/STOP and their necessary source dependencies. No historical model results, archives or backups. User explicitly requested removing the Oracle project and services, leaving source only in GitHub. Do not redeploy automatically. Missing Oracle-only dependency code and environment versions must be resolved before deleting the last source copy. Git history/ref/artifact removal and Oracle execution are not verified by this source-tree change. No real orders.
+The user retired STOP33 on 2026-12-05 because useful performance was not established. Do not run, extend, or redeploy STOP33. Preserve legacy source and Git history for audit or recovery; do not treat incomplete prior tests as validated performance.
+
+Active research is AetherFlow V2, on branch aetherflow-v2-binance-data. Work on its Binance-first data validation before strategy testing. No real orders or automatic deployment. No Oracle restoration.
