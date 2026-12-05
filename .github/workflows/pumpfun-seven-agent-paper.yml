@@ -1,0 +1,52 @@
+name: Pump.fun seven-agent paper validation
+on:
+  push:
+    branches: [pumpfun-seven-agent-research]
+    paths: ['research/pumpfun/**', '.github/workflows/pumpfun-seven-agent-paper.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: research/pumpfun
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile and run synthetic rule tests
+        run: |
+          python -m py_compile engine.py scout.py live_paper.py test_engine.py
+          python -m unittest -v test_engine
+      - name: Run synthetic replay (not market returns)
+        run: python test_engine.py --demo demo
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: synthetic-paper-replay
+          path: research/pumpfun/demo/
+          retention-days: 7
+  live-discovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: research/pumpfun
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install websockets==15.0.1
+      - name: Observe free real-world launch stream only
+        run: python scout.py --out launches.jsonl --seconds 60 --limit 3 --enrich --require-launch
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-discovery-evidence
+          path: research/pumpfun/launches.jsonl
+          retention-days: 7
