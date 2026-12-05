@@ -107,7 +107,8 @@ class Desk:
         # Merely a price chart or indicative mid-price is not sufficient.
         if not fresh(e,row["ts"],self.p) or e.get("size_specific") is not True:return None
         x=e.get(key)
-        return x if number(x) and x>0 else None
+        capacity=e.get("buy_capacity_usd" if key=="buy" else "sell_capacity_tokens")
+        return x if number(x) and x>0 and number(capacity) and capacity>0 else None
     def risks(self,row,pos):
         e=row.get("risk");p=self.p
         if not fresh(e,row["ts"],p) or not all(pct(e.get(k)) for k in ("lp_locked_pct","top10_pct","dev_pct","sell_tax_pct")):return "RISK_UNKNOWN"
@@ -118,14 +119,18 @@ class Desk:
         if e.get("sell_sim_ok") is not True:return "SELL_SIM_UNKNOWN_OR_FAILED"
         return ""
     def sell(self,row,pos,qty,reason,price):
-        qty=min(qty,pos.remaining)
-        if qty<=0:return
+        qty=min(qty,pos.remaining,row["quote"]["sell_capacity_tokens"])
+        if qty<=0:return False
         net=qty*price*(1-self.p.fee);self.cash+=net;pos.proceeds+=net;pos.remaining-=qty
         self.log(row,"EXIT","PAPER_SELL",reason=reason,qty=qty,price=price,net=net)
+        row["quote"]["sell_capacity_tokens"]-=qty
         if pos.remaining<=max(1e-12,pos.bought*1e-10):
             pnl=pos.proceeds-pos.cost;self.closed.append({"mint":pos.mint,"pnl":pnl,"cost":pos.cost,"reason":reason})
             self.log(row,"EXIT","CLOSED",pnl=pnl,reason=reason);del self.positions[pos.mint];self.retired.add(pos.mint)
+        return True
     async def tick(self,row):
+        row=dict(row)
+        if isinstance(row.get("quote"),dict):row["quote"]=dict(row["quote"])
         t=row.get("ts");mint=row.get("mint")
         if not number(t) or t<self.last_ts or not isinstance(mint,str) or not MINT.fullmatch(mint):raise ValueError("invalid or out-of-order event")
         self.last_ts=t
@@ -146,16 +151,19 @@ class Desk:
                 if price<=pos.high*(1-p.trail_pct):pos.pending=pos.pending or "TRAIL"
             if pos.pending:
                 pos.stopped_entry=True
-                if price and row["risk"].get("sell_sim_ok") is True if isinstance(row.get("risk"),dict) else False:
+                if price and fresh(row.get("risk"),t,p) and row["risk"].get("sell_sim_ok") is True:
                     self.sell(row,pos,pos.remaining,pos.pending,price)
                 else:self.log(row,"EXIT","EXIT_PENDING",reason=pos.pending)
                 return
-            if price and pos.parts==p.entry_parts:
+            if price and (pos.parts==p.entry_parts or pos.stopped_entry or t-pos.started>p.entry_window):
                 for i,(gain,frac) in enumerate(p.tiers):
                     if i not in pos.tier_done and price>=pos.avg*(1+gain):
-                        pos.tier_done.append(i);self.sell(row,pos,pos.bought*frac,"TP_"+str(i+1),price)
+                        desired=min(pos.remaining,pos.bought*frac)
+                        if row["quote"]["sell_capacity_tokens"]<desired:break
+                        if self.sell(row,pos,desired,"TP_"+str(i+1),price):pos.tier_done.append(i)
                         if mint not in self.positions:return
         decisions=await chief(row,p)
+        for role,decision in decisions.items():self.log(row,role,"GATE",**decision)
         self.log(row,"CHIEF","GATES",**decisions)
         all_go=all(v["status"]=="GO" for v in decisions.values())
         if pos and not all_go:pos.stopped_entry=True
@@ -170,7 +178,7 @@ class Desk:
             if self.risks(row,trial):return
             pos=trial
         spend=p.budget/p.entry_parts
-        if self.cash<spend:return
+        if self.cash<spend or row["quote"]["buy_capacity_usd"]<spend:return
         qty=spend*(1-p.fee)/buy
         self.cash-=spend;pos.cost+=spend;pos.remaining+=qty;pos.bought+=qty;pos.parts+=1;pos.last_fill=t;pos.high=max(pos.high,price)
         self.positions[mint]=pos
