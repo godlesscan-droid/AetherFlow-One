@@ -1,0 +1,30 @@
+name: AetherFlow V2 Binance data preflight
+on:
+  push:
+    branches: [aetherflow-v2-binance-data]
+    paths: ['research/aetherflow_v2/**', '.github/workflows/aetherflow-v2-data-preflight.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [archive, rest]
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify Binance public data
+        run: python research/aetherflow_v2/data_probe.py --mode ${{ matrix.mode }} --out data-report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: binance-data-${{ matrix.mode }}
+          path: data-report.json
+          if-no-files-found: warn
+          retention-days: 7
