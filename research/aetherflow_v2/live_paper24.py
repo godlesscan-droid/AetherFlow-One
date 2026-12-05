@@ -10,6 +10,7 @@ from preview_replay import warmup
 from strategy import Bar, History, Position, P, M, decide
 from paper_replay import metrics
 from capacity_replay import CapacityModel
+from trade_diagnostics import features, market_context, diagnose
 
 def atomic(path,data):
     tmp=path.with_suffix(".tmp");tmp.write_text(json.dumps(data,indent=2,allow_nan=False));tmp.replace(path)
@@ -20,13 +21,13 @@ class LiveModel(CapacityModel):
         self.excursions={};self.entered_total=0;self.events=[];self.last_prices={}
     def emit(self,kind,t,p,**extra):
         self.events.append({"kind":kind,"minute_ms":t,"observed_at_ms":int(time.time()*1000),"symbol":p.symbol,"side":"LONG" if p.side==1 else "SHORT","parts":p.parts,"tp_steps":p.tiers,**extra})
-    def admit(self,s,t,result):
+    def admit(self,s,t,result,context=None):
         old=self.positions.get(s)
         super().admit(s,t,result)
         p=self.positions.get(s)
         if p is not None and p is not old:
-            self.excursions[s]={"mfe_r":0.,"mae_r":0.,"initial_stop":None}
-            self.emit("SIGNAL",t,p,signal_price=p.signal_price,risk=p.risk,due_ms=p.due)
+            self.excursions[s]={"mfe_r":0.,"mae_r":0.,"initial_stop":None,**{"entry_"+k:v for k,v in (context or {}).items()}}
+            self.emit("SIGNAL",t,p,signal_price=p.signal_price,risk=p.risk,due_ms=p.due,entry_features=context or {})
     def finish(self,s,t,reason):
         p=self.positions[s];e=self.excursions.pop(s)
         self.emit(reason,t,p)
@@ -34,6 +35,10 @@ class LiveModel(CapacityModel):
         if p.qty:
             row=(self.unresolved if reason in ("AMBIGUOUS","MISSING_OR_LATE_EXIT_DATA","WINDOW_END") else self.closed)[-1]
             row.update(e)
+            row["duration_minutes"]=(t-p.entered)//M+1
+            row["average_entry_price"]=p.avg
+            row["planned_risk_price"]=p.risk
+            row["last_active_stop"]=p.stop
             row["tp1_approach_pct"]=min(100.,100*e["mfe_r"])
             row["tp2_approach_pct"]=min(100.,50*e["mfe_r"])
             row["tp3_approach_pct"]=min(100.,100*e["mfe_r"]/3)
@@ -74,6 +79,12 @@ class LiveModel(CapacityModel):
             if reason:
                 if reason=="STOP_OR_TRAIL":
                     e["stop_type"]="TRAIL" if p.side*(active_stop-e["initial_stop"])>1e-10 else "INITIAL"
+                    e["gap_stop"]=p.side*(b.o-active_stop)<=0
+                    e["exit_reference_price"]=b.o if e["gap_stop"] else active_stop
+                    e["exit_candle_open"]=b.o
+                    e["exit_candle_high"]=b.h
+                    e["exit_candle_low"]=b.l
+                    e["exit_candle_close"]=b.c
                 self.finish(s,t,reason)
 
 def report(model,stats,symbols,histories,start,end,t,status):
@@ -154,14 +165,22 @@ async def run(a):
                 h=histories[s];b=bars.get(s)
                 if b is None:h.reset();continue
                 h.add(b)
-                if t<start or (t+M)%(5*M) or api.ms()>=t+2*M-1000:continue
-                result=decide(h)
-                if result is not None:model.admit(s,t,result)
+            if t>=start and (t+M)%(5*M)==0:
+                market=market_context(histories)
+                for s in symbols:
+                    if api.ms()>=t+2*M-1000:break
+                    if s not in bars:continue
+                    h=histories[s];result=decide(h)
+                    if result is None:continue
+                    eligible=[side for side,v in result.items() if v["BASELINE"]]
+                    context=features(h,eligible[0],result[eligible[0]]["risk"],market) if len(eligible)==1 else None
+                    model.admit(s,t,result,context)
             store.db.commit()
             if t>=start:
                 last=t
                 stats["conflicts"]=store.conflicts;stats["duplicates"]=store.duplicates
                 r=report(model,stats,symbols,histories,start,end,t,"RUNNING");save(out,model,r)
+                if (t-start)//M%15==0:atomic(out/"stop_analysis.json",diagnose(model.closed,model.unresolved))
         status="COMPLETE"
     finally:
         for task in tasks:task.cancel()
@@ -170,6 +189,7 @@ async def run(a):
             # Preserve open positions in final report; do not fabricate a closing trade.
             r=report(model,stats,symbols,histories,start,end,last,status)
             save(out,model,r);atomic(out/"summary.json",r)
+            atomic(out/"stop_analysis.json",diagnose(model.closed,model.unresolved))
             for name,rows in (("closed",model.closed),("unresolved",model.unresolved)):
                 if rows:
                     fields=sorted({k for row in rows for k in row})
