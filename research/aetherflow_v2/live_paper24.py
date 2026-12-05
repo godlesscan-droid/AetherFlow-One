@@ -32,7 +32,7 @@ class LiveModel(CapacityModel):
         self.emit(reason,t,p)
         super().finish(s,t,reason)
         if p.qty:
-            row=(self.unresolved if reason in ("AMBIGUOUS","MISSING_OR_LATE_EXIT_DATA","WINDOW_END","PROCESSING_LATE","CATALOG_CHANGED") else self.closed)[-1]
+            row=(self.unresolved if reason in ("AMBIGUOUS","MISSING_OR_LATE_EXIT_DATA","WINDOW_END") else self.closed)[-1]
             row.update(e)
             row["tp1_approach_pct"]=min(100.,100*e["mfe_r"])
             row["tp2_approach_pct"]=min(100.,50*e["mfe_r"])
@@ -126,6 +126,8 @@ async def run(a):
     histories={};start=end=None;last=None;status="FAILED"
     try:
         print(json.dumps({"stage":"initializing","symbols":len(symbols),"excluded":excluded,"capture_start_ms":cut}),flush=True)
+        while api.ms()<cut+1000:
+            await asyncio.sleep(.25)
         histories,bad=await asyncio.to_thread(prepare,symbols,cut,warm)
         atomic(out/"warmup.json",{"failed":bad,"symbols":len(symbols)})
         if not any(h.ready() for h in histories.values()):raise RuntimeError("no complete indicator history")
