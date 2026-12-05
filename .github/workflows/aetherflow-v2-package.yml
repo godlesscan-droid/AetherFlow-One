@@ -2,7 +2,7 @@ name: AetherFlow V2 integrated package validation
 on:
   push:
     branches: [aetherflow-v2-binance-data]
-    paths: ['research/aetherflow_v2/strategy.py', 'research/aetherflow_v2/paper_replay.py', 'research/aetherflow_v2/historical_replay.py', 'research/aetherflow_v2/test_strategy_package.py', 'research/aetherflow_v2/run_package.sh', '.github/workflows/aetherflow-v2-package.yml']
+    paths: ['research/aetherflow_v2/live_paper24.py', 'research/aetherflow_v2/test_live_paper24.py', 'research/aetherflow_v2/strategy.py', 'research/aetherflow_v2/paper_replay.py', 'research/aetherflow_v2/historical_replay.py', 'research/aetherflow_v2/test_strategy_package.py', 'research/aetherflow_v2/run_package.sh', '.github/workflows/aetherflow-v2-package.yml']
   workflow_dispatch:
 permissions:
   contents: read
