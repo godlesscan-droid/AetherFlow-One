@@ -1,0 +1,69 @@
+name: AetherFlow V2 archive universe audit
+on:
+  push:
+    branches: [aetherflow-v2-binance-data]
+    paths: ['research/aetherflow_v2/archive_audit.py', '.github/workflows/aetherflow-v2-archive-audit.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python research/aetherflow_v2/archive_audit.py inventory --out inventory.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: audit-inventory
+          path: inventory.json
+          retention-days: 7
+  audit:
+    needs: inventory
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: audit-inventory
+      - run: python research/aetherflow_v2/archive_audit.py shard --inventory inventory.json --index ${{ matrix.shard }} --count 16 --out shard
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: archive-shard-${{ matrix.shard }}
+          path: shard/
+          retention-days: 7
+  summarize:
+    needs: [inventory,audit]
+    if: always() && needs.inventory.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: audit-inventory
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: archive-shard-*
+          path: shards
+        continue-on-error: true
+      - run: python3 research/aetherflow_v2/archive_audit.py summary --inventory inventory.json --root shards --out audit-result --count 16
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: archive-audit-result
+          path: audit-result/
+          retention-days: 7
