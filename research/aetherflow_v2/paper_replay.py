@@ -66,14 +66,15 @@ def metrics(trades):
     wins=sum(v>0 for v in vals);losses=sum(v<0 for v in vals)
     return {"closed":len(vals),"wins":wins,"losses":losses,"flat":len(vals)-wins-losses,"win_pct":100*wins/len(vals) if vals else None,"net_r_before_funding":sum(vals),"mean_r":statistics.mean(vals) if vals else None,"closed_trade_drawdown_r":drawdown,"tp_steps":sum(r["tp_steps"] for r in trades),"any_tp_trades":sum(r["tp_steps"]>0 for r in trades),"stop_or_trail":sum(r["reason"]=="STOP_OR_TRAIL" for r in trades),"time_exits":sum(r["reason"]=="TIME_EXIT" for r in trades)}
 
-def replay_minutes(rows,start,end,symbols,models):
+def replay_minutes(rows,start,end,symbols,models,*,archive_proxy=False,trade_start=None):
+    trade_start=start if trade_start is None else trade_start
     histories={s:History() for s in symbols};funnel=collections.Counter();groups=iter(itertools.groupby(rows,key=lambda r:r[0]));group=next(groups,None)
     for t in range(start,end,M):
         bars={}
         if group is not None and group[0]==t:
             for _,s,payload,source,receipt in group[1]:
                 if s not in histories:raise ValueError("foreign symbol")
-                if source!="WS" or not 0<=receipt-t-59999<=P.max_delay_ms:
+                if not (archive_proxy and source=="ARCHIVE" and receipt is None) and (source!="WS" or receipt is None or not 0<=receipt-t-59999<=P.max_delay_ms):
                     funnel["late_or_recovered_minutes"]+=1;continue
                 b=Bar.from_row(decode(payload))
                 if b.t!=t:raise ValueError("payload minute mismatch")
@@ -83,7 +84,7 @@ def replay_minutes(rows,start,end,symbols,models):
         for model in models:model.process(t,bars)
         for s,b in bars.items():
             histories[s].add(b)
-            if (t+M)%(5*M):continue
+            if t<trade_start or (t+M)%(5*M):continue
             result=decide(histories[s])
             if result is None:funnel["warmup_or_missing"]+=1;continue
             funnel["common_ready"]+=1
@@ -115,11 +116,15 @@ def run(pairs,out):
             rows=db.execute("SELECT minute,symbol,payload,source,receipt_ms FROM bars ORDER BY minute,symbol")
             funnel=replay_minutes(rows,a,b,s,models)
         windows.append({"start_ms":a,"end_ms":b,"symbols":len(s),"report_sha256":hashlib.sha256(Path(rp).read_bytes()).hexdigest(),"funnel":funnel})
-    result={"mode":"AUDITED_LIVE_DATA_OFFLINE_PAPER_REPLAY","price_only_before_funding":True,"real_orders":0,"target_closed_per_model":100,"windows":windows,"policy":asdict(P),"policy_sha256":hashlib.sha256(json.dumps(asdict(P),sort_keys=True).encode()).hexdigest(),"models":{}}
+    return write_report(models,windows,out)
+
+def write_report(models,windows,out,archive_proxy=False):
+    out=Path(out);out.mkdir(parents=True,exist_ok=True)
+    result={"mode":"ARCHIVE_PROXY_EXPLORATORY_REPLAY" if archive_proxy else "AUDITED_LIVE_DATA_OFFLINE_PAPER_REPLAY","historical_listing_verified":False if archive_proxy else None,"live_receipt_latency_modeled":not archive_proxy,"price_only_before_funding":True,"real_orders":0,"target_closed_per_model":100,"windows":windows,"policy":asdict(P),"policy_sha256":hashlib.sha256(json.dumps(asdict(P),sort_keys=True).encode()).hexdigest(),"models":{}}
     for model in models:
         model.closed.sort(key=lambda r:(r["exit_ms"],r["symbol"],r["side"]))
         first=model.closed[:100]
-        result["models"][model.name]={"status":"100_CONFIRMED" if len(first)==100 else "INCOMPLETE","first100":metrics(first),"by_side":{s:metrics([r for r in first if r["side"]==s]) for s in ("LONG","SHORT")},"all":metrics(model.closed),"unresolved":len(model.unresolved),"unresolved_reasons":dict(collections.Counter(r["reason"] for r in model.unresolved)),"funnel":dict(model.count)}
+        result["models"][model.name]={"status":("100_PROXY_CLOSES" if archive_proxy else "100_CONFIRMED") if len(first)==100 else "INCOMPLETE","first100":metrics(first),"by_side":{s:metrics([r for r in first if r["side"]==s]) for s in ("LONG","SHORT")},"all":metrics(model.closed),"unresolved":len(model.unresolved),"unresolved_reasons":dict(collections.Counter(r["reason"] for r in model.unresolved)),"funnel":dict(model.count)}
         for label,rows in (("closed",model.closed),("unresolved",model.unresolved),("first100",first)):
             path=out/(model.name+"_"+label+".csv")
             with path.open("w",newline="") as f:
