@@ -84,4 +84,28 @@ class StrategyTests(unittest.TestCase):
         row=normalize([0,"100","101","99","100","1",59999,"100",10,".5","50"])
         stats=replay_minutes([(0,"BTCUSDT",wire(row),"REST",60000)],0,M,["BTCUSDT"],[model])
         self.assertEqual(stats["late_or_recovered_minutes"],1);self.assertFalse(model.closed)
+    def test_real_direction_predicates(self):
+        for side in (1,-1):
+            h=History()
+            for i in range(14):h.five.append(b(i*5*M,o=100,h=100.5,l=99.5,c=100,q=100000,buy=50000))
+            h.five.append(b(14*5*M,o=100,h=101 if side==1 else 100.1,l=99.9 if side==1 else 99,c=100+.8*side,q=200000,buy=140000 if side==1 else 60000))
+            for i in range(8):
+                c=100+side*(i-7)*.1
+                h.fifteen.append(b(i*15*M,o=c,h=c+.5,l=c-.5,c=c))
+            for i in range(21):h.hour.append(b(i*60*M))
+            result=decide(h)
+            self.assertTrue(result[side]["BASELINE"])
+            self.assertFalse(result[-side]["BASELINE"])
+    def test_three_touch_breakout_positive(self):
+        h=History()
+        for i in range(21):h.hour.append(b(i*60*M,o=100,h=101 if i%2==0 else 100.5,l=99,c=100))
+        h.fifteen.append(b((21*60-30)*M,o=100,h=100.8,l=99.5,c=100))
+        h.fifteen.append(b((21*60-15)*M,o=100,h=101.8,l=99.9,c=101.7))
+        ok,detail=pattern(h,1)
+        self.assertTrue(ok);self.assertGreaterEqual(detail["touches"],3)
+    def test_no_archive_without_explicit_proxy(self):
+        row=normalize([0,"100","101","99","100","1",59999,"100",10,".5","50"])
+        rows=[(0,"BTCUSDT",wire(row),"ARCHIVE",None)]
+        self.assertEqual(replay_minutes(rows,0,M,["BTCUSDT"],[Model("BASELINE")])["late_or_recovered_minutes"],1)
+        self.assertEqual(replay_minutes(rows,0,M,["BTCUSDT"],[Model("BASELINE")],archive_proxy=True).get("late_or_recovered_minutes",0),0)
 if __name__=="__main__":unittest.main()
