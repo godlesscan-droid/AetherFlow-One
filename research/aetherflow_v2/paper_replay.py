@@ -118,13 +118,13 @@ def run(pairs,out):
         windows.append({"start_ms":a,"end_ms":b,"symbols":len(s),"report_sha256":hashlib.sha256(Path(rp).read_bytes()).hexdigest(),"funnel":funnel})
     return write_report(models,windows,out)
 
-def write_report(models,windows,out,archive_proxy=False):
+def write_report(models,windows,out,archive_proxy=False,preview=False):
     out=Path(out);out.mkdir(parents=True,exist_ok=True)
-    result={"mode":"ARCHIVE_PROXY_EXPLORATORY_REPLAY" if archive_proxy else "AUDITED_LIVE_DATA_OFFLINE_PAPER_REPLAY","historical_listing_verified":False if archive_proxy else None,"live_receipt_latency_modeled":not archive_proxy,"price_only_before_funding":True,"real_orders":0,"target_closed_per_model":100,"windows":windows,"policy":asdict(P),"policy_sha256":hashlib.sha256(json.dumps(asdict(P),sort_keys=True).encode()).hexdigest(),"models":{}}
+    result={"mode":"PRELIMINARY_LIVE_SNAPSHOT_REPLAY" if preview else ("ARCHIVE_PROXY_EXPLORATORY_REPLAY" if archive_proxy else "AUDITED_LIVE_DATA_OFFLINE_PAPER_REPLAY"),"durability_gate_passed":False if preview else True,"historical_listing_verified":False if archive_proxy else None,"live_receipt_latency_modeled":not archive_proxy,"price_only_before_funding":True,"real_orders":0,"target_closed_per_model":100,"windows":windows,"policy":asdict(P),"policy_sha256":hashlib.sha256(json.dumps(asdict(P),sort_keys=True).encode()).hexdigest(),"models":{}}
     for model in models:
         model.closed.sort(key=lambda r:(r["exit_ms"],r["symbol"],r["side"]))
         first=model.closed[:100]
-        result["models"][model.name]={"status":("100_PROXY_CLOSES" if archive_proxy else "100_CONFIRMED") if len(first)==100 else "INCOMPLETE","first100":metrics(first),"by_side":{s:metrics([r for r in first if r["side"]==s]) for s in ("LONG","SHORT")},"all":metrics(model.closed),"unresolved":len(model.unresolved),"unresolved_reasons":dict(collections.Counter(r["reason"] for r in model.unresolved)),"funnel":dict(model.count)}
+        result["models"][model.name]={"status":("100_PREVIEW_CLOSES" if preview else ("100_PROXY_CLOSES" if archive_proxy else "100_CONFIRMED")) if len(first)==100 else "INCOMPLETE","first100":metrics(first),"by_side":{s:metrics([r for r in first if r["side"]==s]) for s in ("LONG","SHORT")},"all":metrics(model.closed),"unresolved":len(model.unresolved),"unresolved_reasons":dict(collections.Counter(r["reason"] for r in model.unresolved)),"funnel":dict(model.count)}
         for label,rows in (("closed",model.closed),("unresolved",model.unresolved),("first100",first)):
             path=out/(model.name+"_"+label+".csv")
             with path.open("w",newline="") as f:
