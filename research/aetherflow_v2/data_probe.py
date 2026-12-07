@@ -32,7 +32,8 @@ def require_grid(rows,start,count):
     return rows
 
 def archive(symbol,day):
-    url=f"{ARCHIVE}/{symbol}/1m/{symbol}-1m-{day}.zip"
+    encoded=urllib.parse.quote(symbol,safe="")
+    url=f"{ARCHIVE}/{encoded}/1m/{encoded}-1m-{day}.zip"
     blob=fetch(url)
     expected=fetch(url+".CHECKSUM").decode().split()[0].lower()
     if hashlib.sha256(blob).hexdigest()!=expected:raise ValueError("checksum mismatch")
